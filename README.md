@@ -28,6 +28,8 @@ See [UX-DESIGN.md](UX-DESIGN.md) for our wireframes and prototypes.
 | ------ | ------------ | ------------- |
 | 0      | Ryan Han     | Chenxin Yan   |
 | 1      | Eric         | Ryan Han      |
+| 2      | Tony Teng    |               |
+| 1      | Ryan Han     |               |
 
 ## Project Background
 
