@@ -1,0 +1,6 @@
+# a local database for the back-end tests; the app itself uses MongoDB Atlas
+services:
+  mongo:
+    image: mongo:8
+    ports:
+      - '27017:27017'
