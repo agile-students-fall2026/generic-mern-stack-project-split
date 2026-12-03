@@ -1,3 +1,5 @@
+import mongoose from 'mongoose'
+
 // read the mongodb connection string after the server loads .env.
 // never log this value: it can contain database credentials.
 export function getMongoUri() {
@@ -6,4 +8,8 @@ export function getMongoUri() {
     throw new Error('MONGODB_URI is not set')
   }
   return uri
+}
+
+export async function connectDatabase(options) {
+  await mongoose.connect(getMongoUri(), options)
 }
