@@ -25,6 +25,12 @@ describe('POST /api/events/:eventId/close', () => {
       password: 'correct horse',
     })
     token = user.generateJWT()
+    // so the list compared before and after closing is not empty
+    await Event.create({
+      name: 'Ski trip',
+      organizer: user._id,
+      inviteCode: 'ski-TEST',
+    })
   })
 
   after(async () => {
@@ -98,6 +104,7 @@ describe('POST /api/events/:eventId/close', () => {
     expect(created).to.deep.equal(before)
     expect(listBefore).to.have.status(200)
     expect(listAfter).to.have.status(200)
+    expect(listBefore.body).to.have.length(1)
     expect(listAfter.body).to.deep.equal(listBefore.body)
   })
 

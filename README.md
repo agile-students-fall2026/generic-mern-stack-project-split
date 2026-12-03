@@ -122,7 +122,7 @@ const loaded = result?.eventId === eventId
 | `scan-receipt.json` | receipt photo reading, with a `read` and a `failed` result                                                                           |
 
 - Amounts are whole cents (`31900` is $319.00). Dates are `YYYY-MM-DD`.
-- Responses to actions are fixed files, so keep what the user typed (for example the event name) and take only the generated fields (id, invite code, return link) from the response. Changes made in the app live in React state and reset on reload; events created in the app are shared through `src/CreatedEventsContext.js` so My Events shows them.
+- Responses to actions are fixed files, so keep what the user typed (for example the event name) and take only the generated fields (id, invite code, return link) from the response. Changes made in the app live in React state and reset on reload.
 - Joining an event with an invite link remembers who you are in it (`src/JoinedEventsContext.js`), so Settle up shows your own payments and the Mark paid button. To try it, open `/join/lis-9K2D`, join, then Continue to event and Settle up.
 - `evt_lisbon` starts with every payment `unpaid`. `evt_lisbon_settling` is the same trip later on, with Maya's payment to Alex `pending` and the rest `confirmed`. It is not in `events.json`, so open it by URL, for example `/events/evt_lisbon_settling/settle-up`.
 - Receipt photos are [Picsum](https://picsum.photos/) URLs stored in the JSON, such as `https://picsum.photos/seed/r_pingo/800/500`.
@@ -199,7 +199,7 @@ To fill the database in `MONGODB_URI` with the demo organizer and events, run fr
 npm run seed
 ```
 
-It adds the organizer Alex (`alex@example.com`) with the active Lisbon trip and the closed Hudson Valley cabin from the mock data. Alex's password is `SEED_PASSWORD` from `back-end/.env`, or `split-demo` if it is not set. Running it again updates the same records instead of adding copies. It does not add participants or receipts yet, because the database has no place for them until participants (#180) and receipts (#181) are stored.
+It adds the organizer Alex (`alex@example.com`) with the active Lisbon trip and the closed Hudson Valley cabin from the mock data. When it creates Alex, the password is `SEED_PASSWORD` from `back-end/.env`, or `split-demo` if it is not set. If an account with that email already exists, its name and password stay as they are. Running it again updates the same events instead of adding copies. It does not add participants or receipts yet, because the database has no place for them until participants (#180) and receipts (#181) are stored.
 
 ### Test database
 
