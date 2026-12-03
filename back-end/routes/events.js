@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { Router } from 'express'
+import { body, validationResult } from 'express-validator'
 import multer from 'multer'
-import newEvent from '../mock/create-event.json' with { type: 'json' }
+import requireAuth from '../middleware/require-auth.js'
+import Event from '../models/Event.js'
 
 import events from '../mock/events.json' with { type: 'json' }
 
@@ -41,14 +43,58 @@ router.get('/', (req, res) => {
   res.json(events)
 })
 
-router.post('/', (req, res) => {
-  // req.body is undefined when the request has no JSON body
-  const name = req.body?.name
-  if (typeof name !== 'string' || !name.trim()) {
-    return res.status(400).json({ error: 'Enter a name for your event.' })
+// left out: 0, O, 1, and I, which are easy to misread
+const inviteCharacters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+// like "por-4F7P": three letters of the event name and four random characters
+function makeInviteCode(name) {
+  const letters = name
+    .normalize('NFD')
+    .toLowerCase()
+    .replace(/[^a-z]/g, '')
+  let code = letters.slice(0, 3).padEnd(3, 'x') + '-'
+  for (let i = 0; i < 4; i++) {
+    code += inviteCharacters[randomInt(inviteCharacters.length)]
   }
-  res.status(201).json({ ...newEvent, name: name.trim() })
-})
+  return code
+}
+
+router.post(
+  '/',
+  requireAuth,
+  // isString runs first, because trim would turn a number into text
+  body('name', 'Enter a name for your event.')
+    .isString()
+    .bail()
+    .trim()
+    .notEmpty()
+    .bail()
+    .isLength({ max: 100 })
+    .withMessage('Use 100 characters or fewer for the event name.'),
+  async (req, res) => {
+    const errors = validationResult(req)
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ error: errors.array()[0].msg })
+    }
+    const name = req.body.name
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const event = await Event.create({
+          name,
+          organizer: req.user._id,
+          inviteCode: makeInviteCode(name),
+        })
+        return res
+          .status(201)
+          .json({ ...event.toJSON(), participantCount: 1, totalCents: 0 })
+      } catch (error) {
+        // another event drew the same code, so draw again, a few times at most
+        if (error.code !== 11000 || !error.keyPattern?.inviteCode) throw error
+        if (attempt === 5) throw error
+      }
+    }
+  },
+)
 
 const eventDetails = [lisbon, cabin, created, settling]
 
