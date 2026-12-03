@@ -182,6 +182,8 @@ cp .env.example .env
 npm run dev
 ```
 
+Before `npm run dev`, set `MONGODB_URI` in `back-end/.env` to the team's MongoDB Atlas connection string (ask a teammate; never commit it). The server connects to the database before it starts, and stops with an error if it cannot connect.
+
 Then open http://localhost:3000/api in your browser. To use another port, change `PORT` in `back-end/.env`, then restart `npm run dev`, and set `VITE_BACKEND` in `front-end/.env` to the new address.
 
 Browsers only let a page at the address in `FRONT_END_DOMAIN` read the server's replies. If the front-end starts on a port other than 5173, set that address in `back-end/.env` and restart.
