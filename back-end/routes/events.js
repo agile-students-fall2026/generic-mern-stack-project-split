@@ -53,10 +53,11 @@ function toListItem(event) {
 }
 
 router.get('/', requireAuth, async (req, res) => {
-  const events = await Event.find({
-    organizer: req.user._id,
-    status: 'active',
-  }).sort({ _id: -1 })
+  // closed events first, newest closing first; active ones have no closedAt
+  const events = await Event.find({ organizer: req.user._id }).sort({
+    closedAt: -1,
+    _id: -1,
+  })
   res.json(events.map(toListItem))
 })
 
