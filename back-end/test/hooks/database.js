@@ -3,6 +3,9 @@ import mongoose from 'mongoose'
 
 // app.js turns off request logging in tests
 process.env.NODE_ENV = 'test'
+// tests sign tokens with a test-only secret unless the shell sets one
+process.env.JWT_SECRET ??= 'split-test-secret'
+process.env.JWT_EXP_DAYS ??= '7'
 
 // tests take only MONGODB_TEST_URI from .env, never MONGODB_URI, so they
 // cannot reach the team's Atlas data
