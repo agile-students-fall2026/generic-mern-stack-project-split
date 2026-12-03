@@ -1,6 +1,8 @@
 import { expect, use } from 'chai'
 import chaiHttp, { request } from 'chai-http'
 import app from '../app.js'
+import Event from '../models/Event.js'
+import User from '../models/User.js'
 
 process.env.NODE_ENV = 'test'
 use(chaiHttp)
@@ -98,17 +100,57 @@ it('returns 404 when the event does not exist', async () => {
 })
 
 describe('POST /api/events', () => {
-  it('responds with 201 and the new event with its id and invite code', async () => {
+  let user
+  let token
+
+  before(async () => {
+    user = await User.create({
+      email: 'sam@create-event.test',
+      password: 'correct horse',
+    })
+    token = user.generateJWT()
+  })
+
+  after(async () => {
+    await Event.deleteMany({ organizer: user._id })
+    await User.deleteOne({ _id: user._id })
+  })
+
+  function postEvent(body) {
+    return request
+      .execute(app)
+      .post('/api/events')
+      .set('Authorization', `JWT ${token}`)
+      .send(body)
+  }
+
+  it('responds with 401 without a token', async () => {
     const res = await request
       .execute(app)
       .post('/api/events')
-      .send({ name: '  Ski trip  ' })
+      .send({ name: 'Ski trip' })
+    expect(res).to.have.status(401)
+    expect(res.body.error).to.equal('Sign in to continue.')
+  })
+
+  it('saves the event for the organizer and replies with its invite code', async () => {
+    const res = await postEvent({ name: '  Ski trip  ' })
     expect(res).to.have.status(201)
     expect(res).to.be.json
-    // the name sent, trimmed, not the one in the mock data
-    expect(res.body).to.include({ name: 'Ski trip', status: 'active' })
-    expect(res.body.id).to.be.a('string').that.is.not.empty
-    expect(res.body.inviteCode).to.be.a('string').that.is.not.empty
+    // the name sent, trimmed
+    expect(res.body).to.include({
+      name: 'Ski trip',
+      status: 'active',
+      organizerId: user.id,
+      participantCount: 1,
+      totalCents: 0,
+    })
+    // three letters of the name and four characters that are easy to read aloud
+    expect(res.body.inviteCode).to.match(/^ski-[A-HJ-NP-Z2-9]{4}$/)
+
+    const saved = await Event.findById(res.body.id)
+    expect(saved.organizer.toString()).to.equal(user.id)
+    expect(saved.inviteCode).to.equal(res.body.inviteCode)
   })
 
   for (const [label, body] of [
@@ -117,17 +159,26 @@ describe('POST /api/events', () => {
     ['is not text', { name: 42 }],
   ]) {
     it(`responds with 400 when the name ${label}`, async () => {
-      const res = await request.execute(app).post('/api/events').send(body)
+      const res = await postEvent(body)
       expect(res).to.have.status(400)
       expect(res).to.be.json
-      expect(res.body.error).to.be.a('string').that.is.not.empty
+      expect(res.body.error).to.equal('Enter a name for your event.')
     })
   }
 
-  it('responds with 400 when no body is sent', async () => {
-    const res = await request.execute(app).post('/api/events')
+  it('responds with 400 when the name is too long', async () => {
+    const res = await postEvent({ name: 'a'.repeat(101) })
     expect(res).to.have.status(400)
     expect(res.body.error).to.be.a('string').that.is.not.empty
+  })
+
+  it('responds with 400 when no body is sent', async () => {
+    const res = await request
+      .execute(app)
+      .post('/api/events')
+      .set('Authorization', `JWT ${token}`)
+    expect(res).to.have.status(400)
+    expect(res.body.error).to.equal('Enter a name for your event.')
   })
 })
 
