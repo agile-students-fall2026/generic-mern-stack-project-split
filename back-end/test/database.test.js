@@ -45,11 +45,14 @@ describe('connectTestDatabase', () => {
   before(() => mongoose.disconnect())
   after(() => connectTestDatabase())
 
-  it('refuses a database whose name does not end in -test', async () => {
+  it('refuses a database whose name does not end in -test before connecting', async () => {
+    // nothing listens on port 1, so only a check made before connecting gives this error
     const error = await errorFrom(
-      connectTestDatabase('mongodb://127.0.0.1:27017/split'),
+      connectTestDatabase('mongodb://127.0.0.1:1/split'),
     )
-    expect(error.message).to.include('-test')
+    expect(error.message).to.equal(
+      'MONGODB_TEST_URI must name a database ending in -test',
+    )
     expect(mongoose.connection.readyState).to.equal(
       mongoose.STATES.disconnected,
     )
