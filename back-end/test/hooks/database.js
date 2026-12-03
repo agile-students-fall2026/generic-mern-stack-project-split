@@ -14,13 +14,14 @@ export async function connectTestDatabase(
     dotenvValues.MONGODB_TEST_URI ||
     'mongodb://127.0.0.1:27017/split-test',
 ) {
-  // fail before mocha's 2 second hook timeout, with the real reason
-  await mongoose.connect(uri, { serverSelectionTimeoutMS: 1500 })
-  // the tests drop this database when they finish
-  if (!mongoose.connection.name.endsWith('-test')) {
-    await mongoose.disconnect()
+  // the tests drop this database when they finish, so check its name before
+  // connecting. the driver parses the uri here without opening a connection
+  const name = new mongoose.mongo.MongoClient(uri).db().databaseName
+  if (!name.endsWith('-test')) {
     throw new Error('MONGODB_TEST_URI must name a database ending in -test')
   }
+  // fail before mocha's 2 second hook timeout, with the real reason
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 1500 })
 }
 
 export const mochaHooks = {
