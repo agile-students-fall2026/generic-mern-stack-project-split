@@ -6,8 +6,6 @@ import multer from 'multer'
 import requireAuth from '../middleware/require-auth.js'
 import Event from '../models/Event.js'
 
-import events from '../mock/events.json' with { type: 'json' }
-
 import lisbon from '../mock/events/evt_lisbon.json' with { type: 'json' }
 import cabin from '../mock/events/evt_cabin.json' with { type: 'json' }
 import created from '../mock/events/evt_7hq2xm.json' with { type: 'json' }
@@ -39,8 +37,27 @@ const uploadPhoto = multer({
   limits: { fileSize: 10 * 1024 * 1024, files: 1 },
 }).single('photo')
 
-router.get('/', (req, res) => {
-  res.json(events)
+// participant and receipt totals are fixed until those are stored (#180, #181)
+function toListItem(event) {
+  const { id, name, status, startDate, endDate, closedAt } = event.toJSON()
+  return {
+    id,
+    name,
+    status,
+    startDate,
+    endDate,
+    closedAt,
+    participantCount: 1,
+    totalCents: 0,
+  }
+}
+
+router.get('/', requireAuth, async (req, res) => {
+  const events = await Event.find({
+    organizer: req.user._id,
+    status: 'active',
+  }).sort({ _id: -1 })
+  res.json(events.map(toListItem))
 })
 
 // left out: 0, O, 1, and I, which are easy to misread
