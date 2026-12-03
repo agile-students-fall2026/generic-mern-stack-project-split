@@ -1,11 +1,18 @@
+import dotenv from 'dotenv'
 import mongoose from 'mongoose'
 
 // app.js turns off request logging in tests
 process.env.NODE_ENV = 'test'
 
-// tests never read MONGODB_URI, so they cannot reach the team's Atlas data
+// tests take only MONGODB_TEST_URI from .env, never MONGODB_URI, so they
+// cannot reach the team's Atlas data
+const dotenvValues = {}
+dotenv.config({ processEnv: dotenvValues, quiet: true })
+
 export async function connectTestDatabase(
-  uri = process.env.MONGODB_TEST_URI || 'mongodb://127.0.0.1:27017/split-test',
+  uri = process.env.MONGODB_TEST_URI ||
+    dotenvValues.MONGODB_TEST_URI ||
+    'mongodb://127.0.0.1:27017/split-test',
 ) {
   // fail before mocha's 2 second hook timeout, with the real reason
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 1500 })
