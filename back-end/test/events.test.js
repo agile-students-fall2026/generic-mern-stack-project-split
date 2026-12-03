@@ -79,6 +79,7 @@ describe('GET /api/events', () => {
   describe('past events', () => {
     before(async () => {
       await Event.create([
+        { name: 'Lisbon trip', organizer: user._id, inviteCode: 'lis-TEST' },
         {
           name: 'Hudson Valley cabin',
           organizer: user._id,
@@ -114,7 +115,8 @@ describe('GET /api/events', () => {
 
     it('still lists the active events', async () => {
       const res = await getEvents()
-      expect(res.body.map(event => event.name)).to.include('Ski trip')
+      const active = res.body.find(event => event.name === 'Lisbon trip')
+      expect(active).to.include({ status: 'active', closedAt: null })
     })
 
     it("leaves out another organizer's closed events", async () => {
