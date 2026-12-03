@@ -191,6 +191,16 @@ Then open http://localhost:3000/api in your browser. To use another port, change
 
 Browsers only let a page at the address in `FRONT_END_DOMAIN` read the server's replies. If the front-end starts on a port other than 5173, set that address in `back-end/.env` and restart.
 
+### Demo data
+
+To fill the database in `MONGODB_URI` with the demo organizer and events, run from `back-end`:
+
+```bash
+npm run seed
+```
+
+It adds the organizer Alex (`alex@example.com`) with the active Lisbon trip and the closed Hudson Valley cabin from the mock data. Alex's password is `SEED_PASSWORD` from `back-end/.env`, or `split-demo` if it is not set. Running it again updates the same records instead of adding copies. It does not add participants or receipts yet, because the database has no place for them until participants (#180) and receipts (#181) are stored.
+
 ### Test database
 
 The tests use their own MongoDB, never the team's Atlas database. Start it from the repository root, then run the tests:
