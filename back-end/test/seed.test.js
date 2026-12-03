@@ -7,7 +7,7 @@ describe('seedDemo', () => {
   // the seed upserts by these unique keys, so their indexes must exist
   before(() => Promise.all([User.init(), Event.init()]))
 
-  after(async () => {
+  afterEach(async () => {
     const alex = await User.findOne({ email: 'alex@example.com' })
     await Event.deleteMany({ organizer: alex._id })
     await User.deleteOne({ _id: alex._id })
@@ -27,5 +27,18 @@ describe('seedDemo', () => {
       ['Hudson Valley cabin', 'closed'],
       ['Lisbon trip', 'active'],
     ])
+  })
+
+  it('leaves an existing account with that email unchanged', async () => {
+    await User.create({
+      email: 'alex@example.com',
+      name: 'Alexandra',
+      password: 'my own password',
+    })
+    await seedDemo('demo password')
+
+    const alex = await User.findOne({ email: 'alex@example.com' })
+    expect(alex.name).to.equal('Alexandra')
+    expect(await alex.validPassword('my own password')).to.equal(true)
   })
 })
