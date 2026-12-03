@@ -8,14 +8,12 @@ import Event from './models/Event.js'
 import User from './models/User.js'
 
 // the same demo organizer and events as the mock data. Running it again
-// updates them in place, keyed by email and invite code
+// updates the events in place, keyed by invite code. An existing account with
+// the demo email keeps its name and password
 export async function seedDemo(password) {
   const alex =
     (await User.findOne({ email: 'alex@example.com' })) ??
-    new User({ email: 'alex@example.com' })
-  alex.name = 'Alex'
-  alex.password = password
-  await alex.save()
+    (await User.create({ email: 'alex@example.com', name: 'Alex', password }))
 
   for (const event of [lisbon, cabin]) {
     await Event.updateOne(

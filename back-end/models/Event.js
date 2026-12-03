@@ -8,7 +8,12 @@ const EventSchema = new mongoose.Schema({
     required: true,
   },
   inviteCode: { type: String, required: true, unique: true },
-  status: { type: String, enum: ['active', 'closed'], default: 'active' },
+  status: {
+    type: String,
+    enum: ['active', 'closed'],
+    default: 'active',
+    required: true,
+  },
   // calendar days like "2026-10-10", kept as text so no time zone shifts them
   startDate: { type: String, default: null },
   endDate: { type: String, default: null },

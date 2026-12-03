@@ -31,16 +31,18 @@ describe('Event model', () => {
     expect(error.errors).to.have.keys('name', 'organizer', 'inviteCode')
   })
 
-  it('rejects a status other than active or closed', async () => {
-    const error = await Event.create({
-      name: 'Porto weekend',
-      organizer,
-      inviteCode: 'por-TEST',
-      status: 'archived',
-    }).catch(error => error)
-    expect(error.name).to.equal('ValidationError')
-    expect(error.errors).to.have.keys('status')
-  })
+  for (const status of ['archived', null]) {
+    it(`rejects the status ${status}`, async () => {
+      const error = await Event.create({
+        name: 'Porto weekend',
+        organizer,
+        inviteCode: 'por-TEST',
+        status,
+      }).catch(error => error)
+      expect(error.name).to.equal('ValidationError')
+      expect(error.errors).to.have.keys('status')
+    })
+  }
 
   it('rejects an invite code that another event uses', async () => {
     await Event.create({ name: 'Porto', organizer, inviteCode: 'por-TEST' })
