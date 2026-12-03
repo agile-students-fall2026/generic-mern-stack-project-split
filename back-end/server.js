@@ -7,9 +7,9 @@ const port = process.env.PORT || 3000
 try {
   await connectDatabase()
   console.log('Connected to MongoDB')
-} catch (error) {
-  // the error names the problem (for example a wrong password) but not the uri
-  console.error(`Could not connect to MongoDB: ${error.message}`)
+} catch {
+  // driver messages can quote parts of the uri, such as the username
+  console.error('Could not connect to MongoDB. Check MONGODB_URI in .env.')
   process.exit(1)
 }
 
