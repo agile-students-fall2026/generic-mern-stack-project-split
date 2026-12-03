@@ -1,6 +1,8 @@
 import { expect, use } from 'chai'
 import chaiHttp, { request } from 'chai-http'
 import app from '../app.js'
+import Event from '../models/Event.js'
+import User from '../models/User.js'
 import created from '../mock/events/evt_7hq2xm.json' with { type: 'json' }
 import lisbon from '../mock/events/evt_lisbon.json' with { type: 'json' }
 import cabin from '../mock/events/evt_cabin.json' with { type: 'json' }
@@ -13,6 +15,23 @@ function close(eventId) {
 }
 
 describe('POST /api/events/:eventId/close', () => {
+  // the event list needs a signed-in organizer
+  let user
+  let token
+
+  before(async () => {
+    user = await User.create({
+      email: 'sam@close-event.test',
+      password: 'correct horse',
+    })
+    token = user.generateJWT()
+  })
+
+  after(async () => {
+    await Event.deleteMany({ organizer: user._id })
+    await User.deleteOne({ _id: user._id })
+  })
+
   it('closes an active event without requiring a request body', async () => {
     const before = Date.now()
     const res = await close(created.id)
@@ -62,10 +81,16 @@ describe('POST /api/events/:eventId/close', () => {
 
   it('does not persist closure in the event details or event list', async () => {
     const before = structuredClone(created)
-    const listBefore = await request.execute(app).get('/api/events')
+    const listBefore = await request
+      .execute(app)
+      .get('/api/events')
+      .set('Authorization', `JWT ${token}`)
     const closed = await close(created.id)
     const details = await request.execute(app).get(`/api/events/${created.id}`)
-    const listAfter = await request.execute(app).get('/api/events')
+    const listAfter = await request
+      .execute(app)
+      .get('/api/events')
+      .set('Authorization', `JWT ${token}`)
 
     expect(closed).to.have.status(200)
     expect(details).to.have.status(200)
