@@ -1,0 +1,29 @@
+import mongoose from 'mongoose'
+
+// app.js turns off request logging in tests
+process.env.NODE_ENV = 'test'
+
+// tests never read MONGODB_URI, so they cannot reach the team's Atlas data
+export async function connectTestDatabase(
+  uri = process.env.MONGODB_TEST_URI || 'mongodb://127.0.0.1:27017/split-test',
+) {
+  // fail before mocha's 2 second hook timeout, with the real reason
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 1500 })
+  // the tests drop this database when they finish
+  if (!mongoose.connection.name.endsWith('-test')) {
+    await mongoose.disconnect()
+    throw new Error('MONGODB_TEST_URI must name a database ending in -test')
+  }
+}
+
+export const mochaHooks = {
+  beforeAll: () => connectTestDatabase(),
+  async afterAll() {
+    const { readyState, name } = mongoose.connection
+    // check the name again: a test may have left another connection open
+    if (readyState === mongoose.STATES.connected && name.endsWith('-test')) {
+      await mongoose.connection.dropDatabase()
+    }
+    await mongoose.disconnect()
+  },
+}
