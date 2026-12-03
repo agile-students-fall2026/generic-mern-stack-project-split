@@ -1,4 +1,5 @@
 import { expect } from 'chai'
+import jwt from 'jsonwebtoken'
 import User from '../models/User.js'
 
 describe('User model', () => {
@@ -57,5 +58,17 @@ describe('User model', () => {
       email: 'sam@user-model.test',
       name: 'Sam',
     })
+  })
+
+  it('signs a token with its id that expires after JWT_EXP_DAYS days', async () => {
+    const user = await User.create({
+      email: 'sam@user-model.test',
+      password: 'correct horse',
+    })
+    const payload = jwt.verify(user.generateJWT(), process.env.JWT_SECRET)
+    expect(payload.id).to.equal(user.id)
+    expect(payload.exp - payload.iat).to.equal(
+      Number(process.env.JWT_EXP_DAYS) * 24 * 60 * 60,
+    )
   })
 })
