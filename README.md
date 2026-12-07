@@ -174,6 +174,7 @@ We use [ESLint](https://eslint.org/) for linting and [Prettier](https://prettier
 ### Prerequisites
 
 - [Node.js](https://nodejs.org/) 20.19+, 22.13+, or 24+ (includes npm)
+- [Docker](https://www.docker.com/) to run the test database
 
 ### Install and run
 
@@ -189,6 +190,18 @@ Before `npm run dev`, set `MONGODB_URI` in `back-end/.env` to the team's MongoDB
 Then open http://localhost:3000/api in your browser. To use another port, change `PORT` in `back-end/.env`, then restart `npm run dev`, and set `VITE_BACKEND` in `front-end/.env` to the new address.
 
 Browsers only let a page at the address in `FRONT_END_DOMAIN` read the server's replies. If the front-end starts on a port other than 5173, set that address in `back-end/.env` and restart.
+
+### Test database
+
+The tests use their own MongoDB, never the team's Atlas database. Start it from the repository root, then run the tests:
+
+```bash
+docker compose up -d
+cd back-end
+npm test
+```
+
+The tests connect to `mongodb://127.0.0.1:27017/split-test`, or to `MONGODB_TEST_URI` if you set it in the shell or in `back-end/.env`. Its database name must end in `-test`, because the tests delete that database when they finish. Stop the database with `docker compose down`.
 
 ### Other commands
 
