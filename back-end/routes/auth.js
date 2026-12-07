@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import user from '../mock/user.json' with { type: 'json' }
-import newAccount from '../mock/register.json' with { type: 'json' }
+import User from '../models/User.js'
 
 const router = Router()
 
@@ -37,9 +37,9 @@ router.post('/sign-out', (req, res) => {
   res.status(200).json({ success: true })
 })
 
-// creates an account (#106). The mock only knows one account, so an email that
-// matches it is already in use. Like the other routes, it saves nothing
-router.post('/register', (req, res) => {
+// creates an account in MongoDB and signs it in (#184). The reply is { token },
+// the same field sign-in replies with, so the front-end stores it one way
+router.post('/register', async (req, res) => {
   const body = req.body
 
   if (!body) {
@@ -60,15 +60,25 @@ router.post('/register', (req, res) => {
     return
   }
 
-  if (email.trim().toLowerCase() === user.email.toLowerCase()) {
-    res
-      .status(409)
-      .json({ error: 'An account with this email already exists.' })
+  const inUse = { error: 'An account with this email already exists.' }
+  // the User model stores emails trimmed and in lowercase, so look them up that way
+  if (await User.exists({ email: email.trim().toLowerCase() })) {
+    res.status(409).json(inUse)
     return
   }
 
-  // the reply never includes the password
-  res.status(201).json({ ...newAccount, email: email.trim() })
+  try {
+    // the User model hashes the password before saving it
+    const user = await User.create({ email, password })
+    res.status(201).json({ token: user.generateJWT() })
+  } catch (error) {
+    // 11000: someone registered the same email at the same moment
+    if (error.code === 11000) {
+      res.status(409).json(inUse)
+      return
+    }
+    throw error
+  }
 })
 
 export default router
