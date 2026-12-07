@@ -4,6 +4,13 @@ import User from '../models/User.js'
 
 const router = Router()
 
+// something@something.something, with no spaces (#183). Real checks need an
+// email to the address; this catches typos like "jamie@" or "jamie example.com"
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+// bcrypt only reads the first 72 bytes of a password, so longer ones are refused
+const passwordMin = 8
+const passwordMax = 72
+
 router.post('/sign-in', (req, res) => {
   const body = req.body
 
@@ -57,6 +64,25 @@ router.post('/register', async (req, res) => {
 
   if (typeof password !== 'string' || password.trim() === '') {
     res.status(400).json({ error: 'Enter your password.' })
+    return
+  }
+
+  if (!emailPattern.test(email.trim()) || email.trim().length > 254) {
+    res.status(400).json({ error: 'Enter a valid email address.' })
+    return
+  }
+
+  if (password.length < passwordMin) {
+    res.status(400).json({
+      error: `Password must be at least ${passwordMin} characters.`,
+    })
+    return
+  }
+
+  if (Buffer.byteLength(password) > passwordMax) {
+    res.status(400).json({
+      error: `Password must be at most ${passwordMax} characters.`,
+    })
     return
   }
 
