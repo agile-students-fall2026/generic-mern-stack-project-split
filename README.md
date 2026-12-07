@@ -28,6 +28,8 @@ See [UX-DESIGN.md](UX-DESIGN.md) for our wireframes and prototypes.
 | ------ | ------------ | ------------- |
 | 0      | Ryan Han     | Chenxin Yan   |
 | 1      | Eric         | Ryan Han      |
+| 2      | Tony Teng    |               |
+| 3      | Ryan Han     |               |
 
 ## Project Background
 
@@ -190,6 +192,16 @@ Also set `JWT_SECRET` to a long random string, for example the output of `node -
 Then open http://localhost:3000/api in your browser. To use another port, change `PORT` in `back-end/.env`, then restart `npm run dev`, and set `VITE_BACKEND` in `front-end/.env` to the new address.
 
 Browsers only let a page at the address in `FRONT_END_DOMAIN` read the server's replies. If the front-end starts on a port other than 5173, set that address in `back-end/.env` and restart.
+
+### Demo data
+
+To fill the database in `MONGODB_URI` with the demo organizer and events, run from `back-end`:
+
+```bash
+npm run seed
+```
+
+It adds the organizer Alex (`alex@example.com`) with the active Lisbon trip and the closed Hudson Valley cabin from the mock data. When it creates Alex, the password is `SEED_PASSWORD` from `back-end/.env`, or `split-demo` if it is not set. If an account with that email already exists, its name and password stay as they are. Running it again updates the same events instead of adding copies. It does not add participants or receipts yet, because the database has no place for them until participants (#180) and receipts (#181) are stored.
 
 ### Test database
 
