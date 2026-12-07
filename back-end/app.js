@@ -1,6 +1,8 @@
 import cors from 'cors'
 import express from 'express'
 import morgan from 'morgan'
+import passport from 'passport'
+import jwtStrategy from './config/jwt.js'
 import eventsRouter, { uploadsDir } from './routes/events.js'
 import receiptsRouter from './routes/receipts.js'
 
@@ -21,6 +23,8 @@ app.use(
   cors({ origin: process.env.FRONT_END_DOMAIN || 'http://localhost:5173' }),
 )
 app.use(express.json())
+passport.use(jwtStrategy)
+app.use(passport.initialize())
 
 app.get('/api', (req, res) => {
   res.json({ message: 'Split API is running' })

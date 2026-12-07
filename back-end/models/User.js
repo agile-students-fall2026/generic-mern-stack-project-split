@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs'
+import jwt from 'jsonwebtoken'
 import mongoose from 'mongoose'
 
 const UserSchema = new mongoose.Schema({
@@ -22,6 +23,12 @@ UserSchema.pre('save', async function () {
 
 UserSchema.methods.validPassword = function (password) {
   return bcrypt.compare(password, this.password)
+}
+
+UserSchema.methods.generateJWT = function () {
+  return jwt.sign({ id: this.id }, process.env.JWT_SECRET, {
+    expiresIn: `${process.env.JWT_EXP_DAYS}d`,
+  })
 }
 
 // replies never include the password hash
