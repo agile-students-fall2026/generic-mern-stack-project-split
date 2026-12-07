@@ -15,4 +15,12 @@ export const backend = axios.create({
   baseURL: import.meta.env.VITE_BACKEND || 'http://localhost:3000',
 })
 
+// sign in and register keep the token under this key; routes that need an
+// account reply 401 without it
+backend.interceptors.request.use(config => {
+  const token = localStorage.getItem('splitToken')
+  if (token) config.headers.Authorization = `JWT ${token}`
+  return config
+})
+
 export default api
