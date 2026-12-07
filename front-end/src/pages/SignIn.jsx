@@ -47,7 +47,16 @@ function SignIn() {
         { email: typedEmail, password: password },
         { signal: requestRef.current.signal },
       )
-      .then(() => {
+      .then(response => {
+        const token = response.data.token
+
+        if (!token) {
+          setSubmitError('Could not sign in. Try again.')
+          setSigningIn(false)
+          return
+        }
+
+        localStorage.setItem('splitToken', token)
         navigate('/', { replace: true })
       })
       .catch(error => {

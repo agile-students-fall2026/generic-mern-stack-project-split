@@ -33,8 +33,16 @@ function Register() {
     setMessage('')
     backend
       .post('/api/auth/register', { email, password })
-      .then(() => {
-        // the new account is signed in, so go to My Events like sign-in does
+      .then(response => {
+        const token = response.data.token
+
+        if (!token) {
+          navigate('/sign-in', { replace: true })
+          return
+        }
+
+        localStorage.setItem('splitToken', token)
+
         navigate('/', { replace: true })
       })
       .catch(error => {
