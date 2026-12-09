@@ -87,10 +87,21 @@ router.post(
           name,
           organizer: req.user._id,
           inviteCode: makeInviteCode(name),
+          // the organizer is the first person in the event. Register does not
+          // ask for a name yet, so the start of the email stands in for it
+          participants: [
+            {
+              name: req.user.name || req.user.email.split('@')[0],
+              user: req.user._id,
+              role: 'organizer',
+            },
+          ],
         })
-        return res
-          .status(201)
-          .json({ ...event.toJSON(), participantCount: 1, totalCents: 0 })
+        return res.status(201).json({
+          ...event.toJSON(),
+          participantCount: event.participants.length,
+          totalCents: 0,
+        })
       } catch (error) {
         // another event drew the same code, so draw again, a few times at most
         if (error.code !== 11000 || !error.keyPattern?.inviteCode) throw error
