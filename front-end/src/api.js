@@ -68,4 +68,10 @@ export async function loadSavedEvent(eventId) {
   }
 }
 
+export function getEventDetails(eventId) {
+  return backend.get('/api/events/' + encodeURIComponent(eventId), {
+    headers: authHeaders(),
+  })
+}
+
 export default api

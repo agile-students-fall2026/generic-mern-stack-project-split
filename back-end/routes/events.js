@@ -9,6 +9,7 @@ import Event from '../models/Event.js'
 import { mergeParticipants } from '../services/merge-participants.js'
 import Receipt from '../models/Receipt.js'
 import SettlementPayment from '../models/SettlementPayment.js'
+import { calculateBalances } from '../services/balances.js'
 import { getEventSettlement } from '../services/settlement.js'
 import { saveEqualSplitReceipt } from '../services/saveEqualSplitReceipt.js'
 
@@ -143,19 +144,58 @@ router.post(
 
 const eventDetails = [lisbon, cabin, created, settling]
 
-router.get('/:eventId', (req, res) => {
+function requireAuthForSavedEvent(req, res, next) {
+  if (mongoose.isValidObjectId(req.params.eventId)) {
+    return requireAuth(req, res, next)
+  }
+
+  next()
+}
+
+router.get('/:eventId', requireAuthForSavedEvent, async (req, res) => {
   const eventId = req.params.eventId
+  const notFound = { error: 'Event not found.' }
 
-  for (let i = 0; i < eventDetails.length; i++) {
-    const event = eventDetails[i]
+  if (!mongoose.isValidObjectId(eventId)) {
+    for (const event of eventDetails) {
+      if (event.id === eventId) {
+        return res.json(event)
+      }
+    }
 
-    if (event.id === eventId) {
-      res.json(event)
-      return
+    return res.status(404).json(notFound)
+  }
+
+  const event = await Event.findById(eventId)
+  if (!event) {
+    return res.status(404).json(notFound)
+  }
+
+  const userId = req.user._id
+  let canView = event.organizer.equals(userId)
+
+  for (const person of event.participants) {
+    if (person.user && person.user.equals(userId)) {
+      canView = true
+      break
     }
   }
 
-  res.status(404).json({ error: 'Event not found.' })
+  if (!canView) {
+    return res.status(404).json(notFound)
+  }
+
+  const receipts = await Receipt.find({ eventId: event._id })
+  const participantIds = event.participants.map(person => person._id)
+
+  return res.json({
+    ...event.toJSON(),
+    participants: event.participants.map(person => person.toJSON()),
+    receipts,
+    balances: calculateBalances(participantIds, receipts),
+    settlement: { all: [], fewest: [] },
+    settlementReady: false,
+  })
 })
 
 // a MongoDB id is 24 hex characters; mock ids look like evt_lisbon
