@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import EventClosureContext from '../EventClosureContext.js'
-import { backend, getEventDetails } from '../api.js'
+import { authHeaders, backend, isDatabaseId } from '../api.js'
 import Button from '../components/Button.jsx'
 import Layout from '../components/Layout.jsx'
 import TextField from '../components/TextField.jsx'
@@ -36,6 +36,7 @@ function money(cents) {
 
 function AddReceipt({ addReceipt }) {
   const { eventId } = useParams()
+  const savedEvent = isDatabaseId(eventId)
   // set by "Use a photo" on the receipt list (#49)
   const { state } = useLocation()
   // the picked File; the back-end stores it and replies with its address
@@ -69,7 +70,11 @@ function AddReceipt({ addReceipt }) {
   const [percentages, setPercentages] = useState([])
 
   useEffect(() => {
-    getEventDetails(eventId)
+    const path = '/api/events/' + encodeURIComponent(eventId)
+    backend
+      .get(savedEvent ? path + '/participants' : path, {
+        headers: savedEvent ? authHeaders() : undefined,
+      })
       .then(response => {
         const data = response.data
         if (data.id !== eventId || !Array.isArray(data.participants)) {
@@ -97,10 +102,10 @@ function AddReceipt({ addReceipt }) {
       .catch(() => {
         setError({ eventId, message: 'Could not load this event.' })
       })
-  }, [eventId])
+  }, [eventId, savedEvent])
 
   useEffect(() => {
-    if (!photo || !eventReady) return
+    if (!photo || !eventReady || isClosed) return
     let ignore = false
     const form = new FormData()
     form.append('photo', photo)
@@ -130,7 +135,7 @@ function AddReceipt({ addReceipt }) {
     return () => {
       ignore = true
     }
-  }, [photo, eventId, eventReady])
+  }, [photo, eventId, eventReady, isClosed])
 
   // the reading screen is swapped for the form, so move focus to the result
   useEffect(() => {
@@ -301,19 +306,27 @@ function AddReceipt({ addReceipt }) {
     setSaving(true)
 
     backend
-      .post(path, receipt)
+      .post(path, receipt, { headers: authHeaders() })
       .then(response => {
         setSaving(false)
 
-        if (addReceipt(response.data) === false) {
+        if (!savedEvent && addReceipt(response.data) === false) {
           setMessage('This event is closed. New receipts cannot be added.')
           return
         }
 
         setSaved(response.data)
       })
-      .catch(() => {
+      .catch(error => {
         setSaving(false)
+        if (savedEvent && error.response?.status === 409) {
+          setEvent(current =>
+            current?.id === eventId
+              ? { ...current, status: 'closed' }
+              : current,
+          )
+          return
+        }
         setMessage('Could not save this receipt. Please try again.')
       })
   }
@@ -328,7 +341,7 @@ function AddReceipt({ addReceipt }) {
   } else if (saved) {
     content = (
       <div className="space-y-3">
-        <p>Receipt saved temporarily.</p>
+        <p>{savedEvent ? 'Receipt saved.' : 'Receipt saved temporarily.'}</p>
         <p>Total: {money(saved.totalCents)}</p>
         <ul>
           {saved.shares.map(share => {
