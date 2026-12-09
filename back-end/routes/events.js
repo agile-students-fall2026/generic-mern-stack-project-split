@@ -303,6 +303,20 @@ router.post('/:eventId/receipts', (req, res) => {
         .json({ error: 'Enter valid share amounts in cents.' })
     }
 
+    let participantFound = false
+    for (const person of event.participants) {
+      if (person.id === share.participantId) {
+        participantFound = true
+        break
+      }
+    }
+
+    if (!participantFound) {
+      return res
+        .status(400)
+        .json({ error: 'Choose a participant from this event.' })
+    }
+
     const amountCents = share.amountCents
     if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
       return res

@@ -69,6 +69,31 @@ it('returns 400 when the payer is not in the event', async () => {
   expect(res).to.have.status(400)
 })
 
+it('returns 400 when a share belongs to a participant from another event', async () => {
+  const receipt = makeReceipt()
+  receipt.shares[1].participantId = 'p_cabin_priya'
+
+  const res = await request
+    .execute(app)
+    .post('/api/events/evt_lisbon/receipts')
+    .send(receipt)
+
+  expect(res).to.have.status(400)
+  expect(res.body.error).to.equal('Choose a participant from this event.')
+})
+
+it('returns 400 when the total is a string instead of a number', async () => {
+  const receipt = makeReceipt()
+  receipt.totalCents = '1000'
+
+  const res = await request
+    .execute(app)
+    .post('/api/events/evt_lisbon/receipts')
+    .send(receipt)
+
+  expect(res).to.have.status(400)
+})
+
 it('returns 400 when nobody is included', async () => {
   const receipt = makeReceipt()
   receipt.shares = []
