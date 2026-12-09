@@ -46,17 +46,40 @@ router.post('/:code/join', async (req, res) => {
     return res.status(400).json({ error: 'enter your name.' })
   }
 
+  if (name.trim().length > 50) {
+    return res
+      .status(400)
+      .json({ error: 'Use a name of 50 characters or fewer.' })
+  }
+
   const code = req.params.code
-  const event = await Event.findOne({ inviteCode: code }).select('status')
+  const event = await Event.findOne({ inviteCode: code }).select(
+    'status participants',
+  )
 
   if (event) {
     if (event.status === 'closed') {
       return res.status(409).json({ error: 'This event is closed.' })
     }
+    const participant = event.participants.create({
+      name: name.trim(),
+      role: 'member',
+    })
 
-    // Saving a guest for a real event is handled by #193.
-    return res.status(501).json({
-      error: 'Joining a saved event is not available yet.',
+    const result = await Event.updateOne(
+      { _id: event._id, status: 'active' },
+      { $push: { participants: participant.toObject() } },
+      { runValidators: true },
+    )
+
+    if (result.matchedCount === 0) {
+      return res.status(409).json({ error: 'This event is no longer open.' })
+    }
+
+    return res.status(201).json({
+      ...participant.toJSON(),
+      eventId: event.id,
+      returnToken: participant.returnToken,
     })
   }
 
