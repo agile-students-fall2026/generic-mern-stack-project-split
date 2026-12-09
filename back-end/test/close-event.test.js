@@ -17,6 +17,29 @@ function close(eventId) {
 }
 
 describe('POST /api/events/:eventId/close', () => {
+  // the event list needs a signed-in organizer
+  let user
+  let token
+
+  before(async () => {
+    user = await User.create({
+      email: 'sam@close-event.test',
+      password: 'correct horse',
+    })
+    token = user.generateJWT()
+    // so the list compared before and after closing is not empty
+    await Event.create({
+      name: 'Ski trip',
+      organizer: user._id,
+      inviteCode: 'ski-TEST',
+    })
+  })
+
+  after(async () => {
+    await Event.deleteMany({ organizer: user._id })
+    await User.deleteOne({ _id: user._id })
+  })
+
   it('closes an active event without requiring a request body', async () => {
     const before = Date.now()
     const res = await close(created.id)
@@ -66,13 +89,25 @@ describe('POST /api/events/:eventId/close', () => {
 
   it('does not persist a mock closure in the event details', async () => {
     const before = structuredClone(created)
+    const listBefore = await request
+      .execute(app)
+      .get('/api/events')
+      .set('Authorization', `JWT ${token}`)
     const closed = await close(created.id)
     const details = await request.execute(app).get(`/api/events/${created.id}`)
+    const listAfter = await request
+      .execute(app)
+      .get('/api/events')
+      .set('Authorization', `JWT ${token}`)
 
     expect(closed).to.have.status(200)
     expect(details).to.have.status(200)
     expect(details.body).to.deep.equal(before)
     expect(created).to.deep.equal(before)
+    expect(listBefore).to.have.status(200)
+    expect(listAfter).to.have.status(200)
+    expect(listBefore.body).to.have.length(1)
+    expect(listAfter.body).to.deep.equal(listBefore.body)
   })
 
   it('allows repeated mock close requests without changing the source event', async () => {

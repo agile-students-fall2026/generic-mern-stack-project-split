@@ -2,37 +2,123 @@ import { expect, use } from 'chai'
 import chaiHttp, { request } from 'chai-http'
 import app from '../app.js'
 import Event from '../models/Event.js'
+import Receipt from '../models/Receipt.js'
 import User from '../models/User.js'
 
 process.env.NODE_ENV = 'test'
 use(chaiHttp)
 
 describe('GET /api/events', () => {
-  it('responds with 200 and a list with active and past events', async () => {
+  let user
+  let other
+  let token
+
+  before(async () => {
+    user = await User.create({
+      email: 'sam@my-events.test',
+      password: 'correct horse',
+    })
+    other = await User.create({
+      email: 'kim@my-events.test',
+      password: 'correct horse',
+    })
+    token = user.generateJWT()
+    await Event.create({
+      name: "Kim's trip",
+      organizer: other._id,
+      inviteCode: 'kim-TEST',
+    })
+  })
+
+  after(async () => {
+    await Event.deleteMany({ organizer: { $in: [user._id, other._id] } })
+    await User.deleteMany({ _id: { $in: [user._id, other._id] } })
+  })
+
+  function getEvents() {
+    return request
+      .execute(app)
+      .get('/api/events')
+      .set('Authorization', `JWT ${token}`)
+  }
+
+  it('responds with 401 without a token', async () => {
     const res = await request.execute(app).get('/api/events')
+    expect(res).to.have.status(401)
+    expect(res.body.error).to.equal('Sign in to continue.')
+  })
+
+  it('returns an event created earlier, with the fields My Events shows', async () => {
+    const created = await request
+      .execute(app)
+      .post('/api/events')
+      .set('Authorization', `JWT ${token}`)
+      .send({ name: 'Ski trip' })
+
+    const res = await getEvents()
     expect(res).to.have.status(200)
     expect(res).to.be.json
-    expect(res.body).to.be.an('array')
-    expect(res.body.map(event => event.status)).to.include.members([
-      'active',
-      'closed',
+    expect(res.body).to.deep.equal([
+      {
+        id: created.body.id,
+        name: 'Ski trip',
+        status: 'active',
+        startDate: null,
+        endDate: null,
+        closedAt: null,
+        participantCount: 1,
+        totalCents: 0,
+      },
     ])
   })
 
-  it('gives each event the fields My Events shows', async () => {
-    const res = await request.execute(app).get('/api/events')
-    for (const event of res.body) {
-      expect(event).to.include.keys(
-        'id',
-        'name',
-        'status',
-        'startDate',
-        'endDate',
-        'closedAt',
-        'participantCount',
-        'totalCents',
-      )
+  it('counts the people in an event and adds up its receipts', async () => {
+    const event = await Event.create({
+      name: 'Lake house',
+      organizer: user._id,
+      inviteCode: 'lak-TEST',
+      participants: [
+        { name: 'Sam', user: user._id, role: 'organizer' },
+        { name: 'Maya' },
+        { name: 'Jordan' },
+      ],
+    })
+    const [sam, maya] = event.participants
+    const receipt = {
+      eventId: event._id,
+      merchant: 'Groceries',
+      date: '2026-11-25',
+      payerId: sam._id,
+      split: 'equal',
     }
+    await Receipt.create([
+      {
+        ...receipt,
+        totalCents: 1000,
+        shares: [
+          { participantId: sam._id, amountCents: 500 },
+          { participantId: maya._id, amountCents: 500 },
+        ],
+      },
+      {
+        ...receipt,
+        totalCents: 250,
+        shares: [{ participantId: maya._id, amountCents: 250 }],
+      },
+    ])
+
+    try {
+      const res = await getEvents()
+      const listed = res.body.find(item => item.id === event.id)
+      expect(listed).to.include({ participantCount: 3, totalCents: 1250 })
+    } finally {
+      await Receipt.deleteMany({ eventId: event._id })
+    }
+  })
+
+  it("leaves out another organizer's events", async () => {
+    const res = await getEvents()
+    expect(res.body.map(event => event.name)).to.not.include("Kim's trip")
   })
 })
 

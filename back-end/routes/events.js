@@ -12,8 +12,6 @@ import SettlementPayment from '../models/SettlementPayment.js'
 import { getEventSettlement } from '../services/settlement.js'
 import { saveEqualSplitReceipt } from '../services/saveEqualSplitReceipt.js'
 
-import events from '../mock/events.json' with { type: 'json' }
-
 import lisbon from '../mock/events/evt_lisbon.json' with { type: 'json' }
 import cabin from '../mock/events/evt_cabin.json' with { type: 'json' }
 import created from '../mock/events/evt_7hq2xm.json' with { type: 'json' }
@@ -45,8 +43,37 @@ const uploadPhoto = multer({
   limits: { fileSize: 10 * 1024 * 1024, files: 1 },
 }).single('photo')
 
-router.get('/', (req, res) => {
-  res.json(events)
+// the rows My Events shows: each event with how many people are in it and
+// what its receipts add up to
+async function toListItems(events) {
+  const totals = await Receipt.aggregate([
+    { $match: { eventId: { $in: events.map(event => event._id) } } },
+    { $group: { _id: '$eventId', totalCents: { $sum: '$totalCents' } } },
+  ])
+  const totalOf = new Map(
+    totals.map(total => [total._id.toString(), total.totalCents]),
+  )
+  return events.map(event => {
+    const { id, name, status, startDate, endDate, closedAt } = event.toJSON()
+    return {
+      id,
+      name,
+      status,
+      startDate,
+      endDate,
+      closedAt,
+      participantCount: event.participants.length,
+      totalCents: totalOf.get(id) ?? 0,
+    }
+  })
+}
+
+router.get('/', requireAuth, async (req, res) => {
+  const events = await Event.find({
+    organizer: req.user._id,
+    status: 'active',
+  }).sort({ _id: -1 })
+  res.json(await toListItems(events))
 })
 
 // left out: 0, O, 1, and I, which are easy to misread
