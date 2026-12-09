@@ -41,19 +41,29 @@ const uploadPhoto = multer({
   limits: { fileSize: 10 * 1024 * 1024, files: 1 },
 }).single('photo')
 
-// participant and receipt totals are fixed until those are stored (#180, #181)
-function toListItem(event) {
-  const { id, name, status, startDate, endDate, closedAt } = event.toJSON()
-  return {
-    id,
-    name,
-    status,
-    startDate,
-    endDate,
-    closedAt,
-    participantCount: 1,
-    totalCents: 0,
-  }
+// the rows My Events shows: each event with how many people are in it and
+// what its receipts add up to
+async function toListItems(events) {
+  const totals = await Receipt.aggregate([
+    { $match: { eventId: { $in: events.map(event => event._id) } } },
+    { $group: { _id: '$eventId', totalCents: { $sum: '$totalCents' } } },
+  ])
+  const totalOf = new Map(
+    totals.map(total => [total._id.toString(), total.totalCents]),
+  )
+  return events.map(event => {
+    const { id, name, status, startDate, endDate, closedAt } = event.toJSON()
+    return {
+      id,
+      name,
+      status,
+      startDate,
+      endDate,
+      closedAt,
+      participantCount: event.participants.length,
+      totalCents: totalOf.get(id) ?? 0,
+    }
+  })
 }
 
 router.get('/', requireAuth, async (req, res) => {
@@ -61,7 +71,7 @@ router.get('/', requireAuth, async (req, res) => {
     organizer: req.user._id,
     status: 'active',
   }).sort({ _id: -1 })
-  res.json(events.map(toListItem))
+  res.json(await toListItems(events))
 })
 
 // left out: 0, O, 1, and I, which are easy to misread
