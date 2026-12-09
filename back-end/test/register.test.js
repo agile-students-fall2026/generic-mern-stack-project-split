@@ -104,4 +104,58 @@ describe('POST /api/auth/register', () => {
       )
     })
   }
+
+  // stricter checks (#183)
+  for (const email of [
+    'jamie',
+    'jamie@',
+    '@register.test',
+    'jamie@register',
+    'jamie example@register.test',
+    'jamie@@register.test',
+  ]) {
+    it(`responds with 400 for the invalid email "${email}"`, async () => {
+      const res = await register({ ...valid, email })
+
+      expect(res).to.have.status(400)
+      expect(res.body.error).to.equal('Enter a valid email address.')
+    })
+  }
+
+  it('responds with 400 for an email over 254 characters', async () => {
+    const res = await register({
+      ...valid,
+      email: 'a'.repeat(250) + '@register.test',
+    })
+
+    expect(res).to.have.status(400)
+    expect(res.body.error).to.equal('Enter a valid email address.')
+  })
+
+  it('responds with 400 for a password under 8 characters', async () => {
+    const res = await register({ ...valid, password: 'short1' })
+
+    expect(res).to.have.status(400)
+    expect(res.body.error).to.equal('Password must be at least 8 characters.')
+    expect(await User.countDocuments({ email: valid.email })).to.equal(0)
+  })
+
+  it('accepts a password of exactly 8 characters', async () => {
+    const res = await register({ ...valid, password: '12345678' })
+
+    expect(res).to.have.status(201)
+  })
+
+  it('responds with 400 for a password over 72 characters', async () => {
+    const res = await register({ ...valid, password: 'x'.repeat(73) })
+
+    expect(res).to.have.status(400)
+    expect(res.body.error).to.equal('Password must be at most 72 characters.')
+  })
+
+  it('checks the email before saying it is in use', async () => {
+    const res = await register({ ...valid, email: 'not-an-email' })
+
+    expect(res.body.error).to.equal('Enter a valid email address.')
+  })
 })
