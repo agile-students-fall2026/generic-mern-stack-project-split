@@ -3,6 +3,10 @@ import User from '../models/User.js'
 
 const router = Router()
 
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const passwordMin = 8
+const passwordMax = 72
+
 router.post('/sign-in', async (req, res) => {
   const body = req.body
 
@@ -65,6 +69,25 @@ router.post('/register', async (req, res) => {
 
   if (typeof password !== 'string' || password.trim() === '') {
     res.status(400).json({ error: 'Enter your password.' })
+    return
+  }
+
+  if (!emailPattern.test(email.trim()) || email.trim().length > 254) {
+    res.status(400).json({ error: 'Enter a valid email address.' })
+    return
+  }
+
+  if (password.length < passwordMin) {
+    res.status(400).json({
+      error: `Password must be at least ${passwordMin} characters.`,
+    })
+    return
+  }
+
+  if (Buffer.byteLength(password) > passwordMax) {
+    res.status(400).json({
+      error: `Password must be at most ${passwordMax} characters.`,
+    })
     return
   }
 

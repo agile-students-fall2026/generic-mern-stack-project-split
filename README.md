@@ -215,6 +215,30 @@ npm test
 
 The tests connect to `mongodb://127.0.0.1:27017/split-test`, or to `MONGODB_TEST_URI` if you set it in the shell or in `back-end/.env`. Its database name must end in `-test`, because the tests delete that database when they finish. Stop the database with `docker compose down`.
 
+### Run Split locally with MongoDB
+
+From the repository root, start Docker Desktop, then run:
+
+```bash
+docker compose up -d &&
+JWT_SECRET="$(openssl rand -hex 32)" \
+JWT_EXP_DAYS=1 \
+MONGODB_URI='mongodb://127.0.0.1:27017/split-demo' \
+npm --prefix back-end start
+```
+
+- `MONGODB_URI` points to the local demo database.
+- `JWT_SECRET` signs tokens. This command generates a local secret; tokens from a previous run may require signing in again.
+- `JWT_EXP_DAYS` is a number of days. Use `1`, not `1d`. If it is missing, sign-up and sign-in may fail when the server tries to issue a token.
+
+Keep the back-end terminal open. From the repository root in a second terminal, run:
+
+```bash
+npm --prefix front-end run dev
+```
+
+Open the URL printed by Vite, usually `http://localhost:5173/`. Port 3000 is the API, not the web app. Keep local secrets in `back-end/.env` or your shell; do not commit them. Use the separate test database for automated tests, not `split-demo`.
+
 ### Other commands
 
 Run these from the `back-end` folder.

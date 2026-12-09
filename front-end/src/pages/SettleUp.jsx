@@ -32,6 +32,7 @@ function SettleUp() {
 
 function SettleUpEvent({ eventId }) {
   const navigate = useNavigate()
+  const saved = isDatabaseId(eventId)
   const { closedEvents, closeEvent } = useContext(EventClosureContext)
   const closure = closedEvents[eventId]
   const [sheet, setSheet] = useState(null)
@@ -59,7 +60,6 @@ function SettleUpEvent({ eventId }) {
   useEffect(() => {
     let cancelled = false
     // a saved event's plans are worked out from its saved receipts (#205, #206)
-    const saved = isDatabaseId(eventId)
     const loadEvent = saved
       ? loadSavedEvent(eventId)
       : backend
@@ -91,7 +91,7 @@ function SettleUpEvent({ eventId }) {
       cancelled = true
       closeRequest.current?.abort()
     }
-  }, [eventId, navigate])
+  }, [eventId, navigate, saved])
 
   // which participant in this event is me: the guest I joined as in this
   // session, otherwise the signed in user
@@ -110,7 +110,9 @@ function SettleUpEvent({ eventId }) {
   const outstanding = allTransfers.filter(
     transfer => transfer.amountCents > 0 && transfer.status !== 'confirmed',
   ).length
-  const isOrganizer = me?.role === 'organizer'
+  const isOrganizer = saved
+    ? Boolean(user?.id && event?.organizerId === user.id)
+    : me?.role === 'organizer'
   const canClose = Boolean(
     event &&
     event.id === eventId &&
@@ -131,7 +133,11 @@ function SettleUpEvent({ eventId }) {
       const response = await backend.post(
         `/api/events/${encodeURIComponent(eventId)}/close`,
         undefined,
-        { signal: controller.signal, timeout: 15000 },
+        {
+          headers: saved ? authHeaders() : undefined,
+          signal: controller.signal,
+          timeout: 15000,
+        },
       )
       if (controller.signal.aborted) return
       const closedEvent = response.data
@@ -143,11 +149,17 @@ function SettleUpEvent({ eventId }) {
       ) {
         throw new Error('Invalid close response')
       }
-      closeEvent(closedEvent, allTransfers)
+      // Saved events reload their state from the server on the Receipts page.
+      if (!saved) closeEvent(closedEvent, allTransfers)
       setSheet(null)
       navigate(`/events/${encodeURIComponent(eventId)}`)
     } catch (error) {
       if (controller.signal.aborted) return
+      if (saved && error.response?.status === 401) {
+        localStorage.removeItem('splitToken')
+        navigate('/sign-in', { replace: true })
+        return
+      }
       setCloseError(
         typeof error.response?.data?.error === 'string'
           ? error.response.data.error
