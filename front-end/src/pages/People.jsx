@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import EventClosureContext from '../EventClosureContext.js'
-import { backend } from '../api.js'
+import { authHeaders, backend, isDatabaseId, loadSavedEvent } from '../api.js'
 import Layout from '../components/Layout.jsx'
 import BottomNav from '../components/BottomNav.jsx'
 import ListRow from '../components/ListRow.jsx'
@@ -105,12 +105,6 @@ function mergeParticipants(event, sourceId, targetId) {
   }
 }
 
-// events saved in MongoDB have 24-character ids; the mock events have ids
-// like evt_lisbon until every screen moves to the database
-function isDatabaseId(eventId) {
-  return /^[0-9a-f]{24}$/i.test(eventId)
-}
-
 function People() {
   const { eventId } = useParams()
   // Reset page state if navigation changes the event without unmounting the route.
@@ -151,23 +145,12 @@ function PeopleEvent({ eventId }) {
   useEffect(() => {
     let cancelled = false
 
-    // a saved event: its people come from MongoDB, for its members only (#195)
+    // a saved event: its people (#195) and receipts (#201) come from MongoDB,
+    // for its members only
     if (isDatabaseId(eventId)) {
-      const token = localStorage.getItem('splitToken')
-      const headers = token ? { Authorization: 'JWT ' + token } : {}
-      backend
-        .get(`/api/events/${encodeURIComponent(eventId)}/participants`, {
-          headers,
-        })
-        .then(response => {
-          if (cancelled) return
-          // receipts and payments are not saved yet (#201), so start empty
-          setEvent({
-            ...response.data,
-            receipts: null,
-            balances: [],
-            settlement: { all: [], fewest: [] },
-          })
+      loadSavedEvent(eventId)
+        .then(savedEvent => {
+          if (!cancelled) setEvent(savedEvent)
         })
         .catch(error => {
           if (cancelled) return
@@ -208,9 +191,10 @@ function PeopleEvent({ eventId }) {
     setSelected(null)
   }
 
-  // send the new name to the back-end, then show the name from its reply (#130)
+  // send the new name to the back-end, then show the name from its reply (#130).
+  // For a saved event the back end also saves it, so it stays after a refresh (#196)
   function saveRename() {
-    if (isClosed || savingName) return
+    if (isClosed || !canManage || savingName) return
     // checked here too, so an empty name doesn't need a trip to the server
     if (newName.trim() === '') {
       setNameError('Enter a name.')
@@ -222,6 +206,7 @@ function PeopleEvent({ eventId }) {
       .post(
         `/api/events/${encodeURIComponent(eventId)}/participants/${encodeURIComponent(selected.id)}/rename`,
         { name: newName },
+        { headers: authHeaders() },
       )
       .then(response => {
         const renamed = response.data
@@ -235,7 +220,13 @@ function PeopleEvent({ eventId }) {
         closeRename()
       })
       .catch(error => {
-        // the server explains a 400 or 404; otherwise the request never got there
+        // the sign in ran out, so sign in again like when the page loads
+        if (error.response?.status === 401) {
+          localStorage.removeItem('splitToken')
+          navigate('/sign-in', { replace: true })
+          return
+        }
+        // the server explains a 400, 403 or 404; otherwise the request never got there
         setNameError(
           error.response?.data?.error || 'Could not rename. Try again.',
         )
@@ -263,21 +254,33 @@ function PeopleEvent({ eventId }) {
       const response = await backend.post(
         `/api/events/${encodeURIComponent(eventId)}/participants/merge`,
         { sourceId: selected.id, targetId: target.id },
-        isDatabaseId(eventId)
-          ? {
-              headers: {
-                Authorization: 'JWT ' + localStorage.getItem('splitToken'),
-              },
-            }
-          : undefined,
+        { headers: authHeaders() },
       )
       if (isDatabaseId(eventId)) {
-        setEvent(current => ({ ...current, ...response.data }))
+        // Keep the page consistent immediately after the successful write.
+        setEvent(current => ({
+          ...mergeParticipants(current, selected.id, target.id),
+          ...response.data,
+        }))
         setNotice(`${selected.name} merged into ${target.name}`)
         setMergeOpen(false)
         setConfirmMergeOpen(false)
         setTargetId('')
         setSelected(null)
+        try {
+          const savedEvent = await loadSavedEvent(eventId)
+          setEvent({ ...savedEvent, balances: response.data.balances })
+        } catch (error) {
+          // The merge already succeeded. Do not offer to submit it again.
+          if (error.response?.status === 401) {
+            localStorage.removeItem('splitToken')
+            navigate('/sign-in', { replace: true })
+          } else {
+            setNotice(
+              'Participants merged. Could not reload all details; please refresh the page.',
+            )
+          }
+        }
         return
       }
       setEvent(current => {
@@ -303,6 +306,11 @@ function PeopleEvent({ eventId }) {
       setTargetId('')
       setSelected(null)
     } catch (error) {
+      if (error.response?.status === 401) {
+        localStorage.removeItem('splitToken')
+        navigate('/sign-in', { replace: true })
+        return
+      }
       setMergeError(
         typeof error.response?.data?.error === 'string'
           ? error.response.data.error
@@ -446,11 +454,7 @@ function PeopleEvent({ eventId }) {
           description={getSubtitle(selected, event.receipts, viewerId)}
           onClose={() => setSelected(null)}
         >
-          <Button
-            variant="outline"
-            onClick={openRename}
-            disabled={isDatabaseId(eventId)}
-          >
+          <Button variant="outline" onClick={openRename}>
             Rename
           </Button>
           <Button
@@ -495,6 +499,7 @@ function PeopleEvent({ eventId }) {
           <TextField
             label="Name"
             value={newName}
+            maxLength={50}
             onChange={e => {
               setNewName(e.target.value)
               setNameError('')

@@ -101,8 +101,12 @@ describe('Persistent participant merges', () => {
       expect(saved.shares[0].participantId.toString()).to.equal(target.id)
       expect(saved.shares[0].amountCents).to.equal(1001)
       expect(saved.shares[0].percent).to.equal(split === 'percent' ? 100 : null)
-      const found = await Event.findById(event._id)
-      expect(found.participants).to.have.lengthOf(2)
+      const people = await request
+        .execute(app)
+        .get(`/api/events/${event.id}/participants`)
+        .set('Authorization', `JWT ${user.generateJWT()}`)
+      expect(people).to.have.status(200)
+      expect(people.body.participants).to.deep.equal(res.body.participants)
       expect(
         res.body.balances.find(item => item.participantId === target.id),
       ).to.deep.equal({
