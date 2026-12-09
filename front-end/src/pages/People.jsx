@@ -20,14 +20,14 @@ function formatDate(date) {
 }
 
 // The grey line under each name, like "Joined Oct 14 · no receipts"
-function getSubtitle(person, receipts) {
+function getSubtitle(person, receipts, viewerId) {
   if (person.role === 'organizer') {
-    return 'Organizer · you'
+    return person.id === viewerId ? 'Organizer · you' : 'Organizer'
   }
 
   // is this person the payer or in the split of any receipt?
   let onAReceipt = false
-  for (const receipt of receipts) {
+  for (const receipt of receipts ?? []) {
     if (receipt.payerId === person.id) {
       onAReceipt = true
     }
@@ -39,7 +39,7 @@ function getSubtitle(person, receipts) {
   }
 
   const joined = 'Joined ' + formatDate(person.joinedAt)
-  return onAReceipt ? joined : joined + ' · no receipts'
+  return onAReceipt || receipts == null ? joined : joined + ' · no receipts'
 }
 
 // Keep monetary amounts intact: merging identities must not re-split receipts.
@@ -125,6 +125,10 @@ function PeopleEvent({ eventId }) {
   const closure = closedEvents[eventId]
   const isClosed = Boolean(closure) || event?.status === 'closed'
   const participants = event?.participants ?? []
+  const canManage = !isDatabaseId(eventId) || event?.viewerIsOrganizer === true
+  const viewerId = isDatabaseId(eventId)
+    ? event?.viewerParticipantId
+    : participants.find(person => person.role === 'organizer')?.id
   const [error, setError] = useState('')
 
   // the person whose Options menu is open (null means closed)
@@ -160,7 +164,7 @@ function PeopleEvent({ eventId }) {
           // receipts and payments are not saved yet (#201), so start empty
           setEvent({
             ...response.data,
-            receipts: [],
+            receipts: null,
             balances: [],
             settlement: { all: [], fewest: [] },
           })
@@ -251,7 +255,7 @@ function PeopleEvent({ eventId }) {
   }
 
   async function saveMerge() {
-    if (isClosed || merging) return
+    if (isClosed || !canManage || merging) return
     if (!selected || !target) return
     setMerging(true)
     setMergeError('')
@@ -259,7 +263,23 @@ function PeopleEvent({ eventId }) {
       const response = await backend.post(
         `/api/events/${encodeURIComponent(eventId)}/participants/merge`,
         { sourceId: selected.id, targetId: target.id },
+        isDatabaseId(eventId)
+          ? {
+              headers: {
+                Authorization: 'JWT ' + localStorage.getItem('splitToken'),
+              },
+            }
+          : undefined,
       )
+      if (isDatabaseId(eventId)) {
+        setEvent(current => ({ ...current, ...response.data }))
+        setNotice(`${selected.name} merged into ${target.name}`)
+        setMergeOpen(false)
+        setConfirmMergeOpen(false)
+        setTargetId('')
+        setSelected(null)
+        return
+      }
       setEvent(current => {
         const merged = mergeParticipants(current, selected.id, target.id)
         // The mock server does not persist earlier merges. Do not restore people
@@ -293,13 +313,12 @@ function PeopleEvent({ eventId }) {
     }
   }
 
-  // the organizer is "you" for now, since only the organizer sees this page
-  const organizer = participants.find(person => person.role === 'organizer')
+  const viewer = participants.find(person => person.id === viewerId)
 
   return (
     <Layout
       title={mergeOpen ? 'Merge' : event ? event.name : 'People'}
-      subtitle={!mergeOpen && organizer ? 'You: ' + organizer.name : undefined}
+      subtitle={!mergeOpen && viewer ? 'You: ' + viewer.name : undefined}
       left={
         mergeOpen ? (
           <button onClick={closeMerge} disabled={merging}>
@@ -397,9 +416,10 @@ function PeopleEvent({ eventId }) {
               <ListRow
                 key={person.id}
                 title={person.name}
-                subtitle={getSubtitle(person, event.receipts)}
+                subtitle={getSubtitle(person, event.receipts, viewerId)}
                 right={
                   !isClosed &&
+                  canManage &&
                   person.role !== 'organizer' && (
                     <Button
                       variant="outline"
@@ -420,13 +440,17 @@ function PeopleEvent({ eventId }) {
       )}
 
       {/* Options menu (wireframe 32) */}
-      {!isClosed && selected && !renameOpen && !mergeOpen && (
+      {!isClosed && canManage && selected && !renameOpen && !mergeOpen && (
         <Sheet
           title={selected.name}
-          description={getSubtitle(selected, event.receipts)}
+          description={getSubtitle(selected, event.receipts, viewerId)}
           onClose={() => setSelected(null)}
         >
-          <Button variant="outline" onClick={openRename}>
+          <Button
+            variant="outline"
+            onClick={openRename}
+            disabled={isDatabaseId(eventId)}
+          >
             Rename
           </Button>
           <Button

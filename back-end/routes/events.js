@@ -5,6 +5,7 @@ import multer from 'multer'
 import mongoose from 'mongoose'
 import requireAuth from '../middleware/require-auth.js'
 import Event from '../models/Event.js'
+import { mergeParticipants } from '../services/merge-participants.js'
 import newEvent from '../mock/create-event.json' with { type: 'json' }
 
 import events from '../mock/events.json' with { type: 'json' }
@@ -90,7 +91,14 @@ router.get('/:eventId/participants', requireAuth, async (req, res) => {
     return res.status(404).json(notFound)
   }
   // participant JSON leaves out each guest's return token
-  res.json({ ...event.toJSON(), participants: event.participants })
+  res.json({
+    ...event.toJSON(),
+    participants: event.participants,
+    viewerIsOrganizer: event.organizer.equals(userId),
+    viewerParticipantId:
+      event.participants.find(person => person.user?.equals(userId))?.id ??
+      null,
+  })
 })
 
 router.post('/:eventId/close', (req, res) => {
@@ -105,6 +113,47 @@ router.post('/:eventId/close', (req, res) => {
     closedAt: event.closedAt ?? new Date().toISOString(),
   })
 })
+
+// Database events use persistent merges; legacy demo ids keep their mock route.
+router.post(
+  '/:eventId/participants/merge',
+  (req, res, next) => {
+    if (!mongoose.isObjectIdOrHexString(req.params.eventId))
+      return next('route')
+    requireAuth(req, res, next)
+  },
+  async (req, res, next) => {
+    const { sourceId, targetId } = req.body ?? {}
+    if (
+      typeof sourceId !== 'string' ||
+      typeof targetId !== 'string' ||
+      !mongoose.isObjectIdOrHexString(sourceId) ||
+      !mongoose.isObjectIdOrHexString(targetId)
+    ) {
+      return res
+        .status(400)
+        .json({ error: 'Provide valid sourceId and targetId.' })
+    }
+    try {
+      const result = await mergeParticipants(
+        req.params.eventId,
+        req.user._id,
+        sourceId,
+        targetId,
+      )
+      res.json(result)
+    } catch (error) {
+      if (error.status)
+        return res.status(error.status).json({ error: error.message })
+      if (error.name === 'ValidationError' || error instanceof RangeError) {
+        return res
+          .status(409)
+          .json({ error: 'The stored amounts cannot be merged consistently.' })
+      }
+      next(error)
+    }
+  },
+)
 
 router.post('/:eventId/participants/merge', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
