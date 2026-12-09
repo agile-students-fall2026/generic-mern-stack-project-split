@@ -19,6 +19,11 @@ import settling from '../mock/events/evt_lisbon_settling.json' with { type: 'jso
 
 import returnLinks from '../mock/return-links.json' with { type: 'json' }
 
+import mongoose from 'mongoose'
+import requireAuth from '../middleware/require-auth.js'
+import Event from '../models/Event.js'
+import { saveEqualSplitReceipt } from '../services/saveEqualSplitReceipt.js'
+
 const router = Router()
 
 // receipt photos are stored here, and app.js serves them at /uploads
@@ -308,126 +313,181 @@ router.post('/:eventId/payments/confirm', (req, res) => {
   res.json({ ...transfer, status: 'confirmed' })
 })
 
-router.post('/:eventId/receipts', (req, res) => {
-  const eventId = req.params.eventId
-  let event = null
-
-  for (const item of eventDetails) {
-    if (item.id === eventId) {
-      event = item
-      break
-    }
+function requireAuthForSavedReceipt(req, res, next) {
+  if (mongoose.isObjectIdOrHexString(req.params.eventId)) {
+    return requireAuth(req, res, next)
   }
+  next()
+}
 
-  if (!event) {
-    return res.status(404).json({ error: 'Event not found.' })
-  }
+router.post(
+  '/:eventId/receipts',
+  requireAuthForSavedReceipt,
+  async (req, res) => {
+    const eventId = req.params.eventId
+    const isSavedEvent = mongoose.isObjectIdOrHexString(eventId)
+    let event = null
 
-  const receipt = req.body
-  if (!receipt) {
-    return res.status(400).json({ error: 'Enter a positive total in cents.' })
-  }
-
-  const totalCents = receipt.totalCents
-  if (!Number.isSafeInteger(totalCents) || totalCents <= 0) {
-    return res.status(400).json({ error: 'Enter a positive total in cents.' })
-  }
-
-  let payerFound = false
-  for (const person of event.participants) {
-    if (person.id === receipt.payerId) {
-      payerFound = true
-    }
-  }
-
-  if (!payerFound) {
-    return res.status(400).json({ error: 'Choose a participant who paid.' })
-  }
-
-  const shares = receipt.shares
-  if (!Array.isArray(shares) || shares.length === 0) {
-    return res.status(400).json({ error: 'Choose at least one participant.' })
-  }
-
-  let split = 'equal'
-  if (receipt.split === 'percent') {
-    split = 'percent'
-  }
-
-  let sum = 0
-  let percentSum = 0
-
-  for (const share of shares) {
-    if (!share) {
-      return res
-        .status(400)
-        .json({ error: 'Enter valid share amounts in cents.' })
-    }
-
-    let participantFound = false
-    for (const person of event.participants) {
-      if (person.id === share.participantId) {
-        participantFound = true
-        break
+    if (isSavedEvent) {
+      event = await Event.findOne({
+        _id: eventId,
+        organizer: req.user._id,
+      })
+    } else {
+      for (const item of eventDetails) {
+        if (item.id === eventId) {
+          event = item
+          break
+        }
       }
     }
 
-    if (!participantFound) {
-      return res
-        .status(400)
-        .json({ error: 'Choose a participant from this event.' })
+    if (!event) {
+      return res.status(404).json({ error: 'Event not found.' })
     }
 
-    const amountCents = share.amountCents
-    if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
-      return res
-        .status(400)
-        .json({ error: 'Enter valid share amounts in cents.' })
+    if (isSavedEvent && event.status === 'closed') {
+      return res.status(409).json({ error: 'This event is closed.' })
     }
 
-    sum = sum + amountCents
+    const receipt = req.body
+    if (!receipt) {
+      return res.status(400).json({ error: 'Enter a positive total in cents.' })
+    }
 
-    if (split === 'percent') {
-      const percent = share.percent
-      if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+    const totalCents = receipt.totalCents
+    if (!Number.isSafeInteger(totalCents) || totalCents <= 0) {
+      return res.status(400).json({ error: 'Enter a positive total in cents.' })
+    }
+
+    let payerFound = false
+    for (const person of event.participants) {
+      if (person.id === receipt.payerId) {
+        payerFound = true
+      }
+    }
+
+    if (!payerFound) {
+      return res.status(400).json({ error: 'Choose a participant who paid.' })
+    }
+
+    const shares = receipt.shares
+    if (!Array.isArray(shares) || shares.length === 0) {
+      return res.status(400).json({ error: 'Choose at least one participant.' })
+    }
+
+    let split = 'equal'
+    if (receipt.split === 'percent') {
+      split = 'percent'
+    }
+
+    let sum = 0
+    let percentSum = 0
+
+    for (const share of shares) {
+      if (!share) {
         return res
           .status(400)
-          .json({ error: 'Enter a percentage from 0 to 100.' })
+          .json({ error: 'Enter valid share amounts in cents.' })
       }
 
-      percentSum = percentSum + percent
+      let participantFound = false
+      for (const person of event.participants) {
+        if (person.id === share.participantId) {
+          participantFound = true
+          break
+        }
+      }
+
+      if (!participantFound) {
+        return res
+          .status(400)
+          .json({ error: 'Choose a participant from this event.' })
+      }
+
+      const amountCents = share.amountCents
+      if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
+        return res
+          .status(400)
+          .json({ error: 'Enter valid share amounts in cents.' })
+      }
+
+      sum = sum + amountCents
+
+      if (split === 'percent') {
+        const percent = share.percent
+        if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+          return res
+            .status(400)
+            .json({ error: 'Enter a percentage from 0 to 100.' })
+        }
+
+        percentSum = percentSum + percent
+      }
     }
-  }
 
-  if (split === 'percent') {
-    if (percentSum < 99.999999 || percentSum > 100.000001) {
-      return res.status(400).json({ error: 'Percentages must add up to 100.' })
+    if (split === 'percent') {
+      if (percentSum < 99.999999 || percentSum > 100.000001) {
+        return res
+          .status(400)
+          .json({ error: 'Percentages must add up to 100.' })
+      }
     }
-  }
 
-  if (sum !== totalCents) {
-    return res.status(400).json({ error: 'Shares must add up to the total.' })
-  }
+    if (sum !== totalCents) {
+      return res.status(400).json({ error: 'Shares must add up to the total.' })
+    }
 
-  const mockReceipt = lisbon.receipts[0]
-  let photoUrl = mockReceipt.photoUrl
-  if (receipt.photoUrl !== undefined) {
-    photoUrl = receipt.photoUrl
-  }
+    if (isSavedEvent) {
+      if (receipt.split !== 'equal' || receipt.photoUrl) {
+        return res.status(400).json({
+          error: 'Only manually entered equal splits can be saved right now.',
+        })
+      }
 
-  res.status(201).json({
-    ...mockReceipt,
-    id: randomUUID(),
-    eventId: eventId,
-    merchant: receipt.merchant,
-    date: receipt.date,
-    totalCents: totalCents,
-    payerId: receipt.payerId,
-    split: split,
-    photoUrl: photoUrl,
-    shares: shares,
-  })
-})
+      const baseShare = Math.floor(totalCents / shares.length)
+      for (const share of shares) {
+        if (
+          share.amountCents !== baseShare &&
+          share.amountCents !== baseShare + 1
+        ) {
+          return res
+            .status(400)
+            .json({ error: 'Shares must be split equally.' })
+        }
+      }
+
+      try {
+        const saved = await saveEqualSplitReceipt(event, receipt)
+        return res.status(201).json(saved)
+      } catch (error) {
+        if (error.name === 'ValidationError') {
+          return res.status(400).json({ error: 'Enter valid receipt details.' })
+        }
+        throw error
+      }
+    }
+
+    const mockReceipt = lisbon.receipts[0]
+    let photoUrl = mockReceipt.photoUrl
+    if (receipt.photoUrl !== undefined) {
+      photoUrl = receipt.photoUrl
+    }
+
+    res.status(201).json({
+      ...mockReceipt,
+      id: randomUUID(),
+      eventId: eventId,
+      merchant: receipt.merchant,
+      date: receipt.date,
+      totalCents: totalCents,
+      payerId: receipt.payerId,
+      split: split,
+      photoUrl: photoUrl,
+      shares: shares,
+    })
+  },
+)
 
 // the organizer renames someone in an event saved in MongoDB, and the new
 // name is saved (#196). Mock ids skip to the next route below

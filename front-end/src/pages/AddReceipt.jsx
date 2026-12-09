@@ -301,8 +301,15 @@ function AddReceipt({ addReceipt }) {
     setMessage('')
     setSaving(true)
 
+    const token = localStorage.getItem('splitToken')
+    const headers = {}
+
+    if (token) {
+      headers.Authorization = 'JWT ' + token
+    }
+
     backend
-      .post(path, receipt)
+      .post(path, receipt, { headers })
       .then(response => {
         setSaving(false)
 
