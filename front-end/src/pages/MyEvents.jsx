@@ -97,6 +97,7 @@ function MyEvents() {
     backend
       .post('/api/auth/sign-out')
       .then(() => {
+        localStorage.removeItem('splitToken')
         navigate('/sign-in', { replace: true })
       })
       .catch(() => {
@@ -107,13 +108,29 @@ function MyEvents() {
 
   useEffect(() => {
     let ignore = false
+    const token = localStorage.getItem('splitToken')
+
+    const headers = {}
+
+    if (token) {
+      headers.Authorization = 'JWT ' + token
+    }
+
     backend
-      .get('/api/events')
+      .get('/api/events', { headers })
       .then(response => {
         if (!ignore) setEvents(response.data)
       })
-      .catch(() => {
-        if (!ignore) setError('Could not load your events.')
+      .catch(error => {
+        if (ignore) return
+
+        if (error.response && error.response.status === 401) {
+          localStorage.removeItem('splitToken')
+          navigate('/sign-in', { replace: true })
+          return
+        }
+
+        setError('Could not load your events.')
       })
       .finally(() => {
         if (!ignore) setLoaded(true)
@@ -121,7 +138,7 @@ function MyEvents() {
     return () => {
       ignore = true
     }
-  }, [])
+  }, [navigate])
 
   return (
     <Layout

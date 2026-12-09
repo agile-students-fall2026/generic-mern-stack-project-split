@@ -56,6 +56,13 @@ describe('POST /api/events/:eventId/participants/:participantId/rename', () => {
     })
   }
 
+  it('responds with 400 when the name is over 50 characters', async () => {
+    const res = await rename('evt_lisbon', 'p_sam_k', { name: 'S'.repeat(51) })
+
+    expect(res).to.have.status(400)
+    expect(res.body.error).to.equal('Name must be at most 50 characters.')
+  })
+
   it('responds with 400 when no body is sent', async () => {
     const res = await request
       .execute(app)

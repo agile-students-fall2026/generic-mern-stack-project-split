@@ -14,7 +14,11 @@ describe('GET /api', () => {
   })
 
   it('allows requests from the front-end', async () => {
-    const res = await request.execute(app).get('/api')
+    // browsers send Origin with every request from another address
+    const res = await request
+      .execute(app)
+      .get('/api')
+      .set('Origin', 'http://localhost:5173')
     expect(res).to.have.header(
       'access-control-allow-origin',
       'http://localhost:5173',

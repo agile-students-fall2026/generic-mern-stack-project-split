@@ -2,6 +2,7 @@ import { expect, use } from 'chai'
 import chaiHttp, { request } from 'chai-http'
 import app from '../app.js'
 import Event from '../models/Event.js'
+import Receipt from '../models/Receipt.js'
 import User from '../models/User.js'
 
 process.env.NODE_ENV = 'test'
@@ -69,6 +70,50 @@ describe('GET /api/events', () => {
         totalCents: 0,
       },
     ])
+  })
+
+  it('counts the people in an event and adds up its receipts', async () => {
+    const event = await Event.create({
+      name: 'Lake house',
+      organizer: user._id,
+      inviteCode: 'lak-TEST',
+      participants: [
+        { name: 'Sam', user: user._id, role: 'organizer' },
+        { name: 'Maya' },
+        { name: 'Jordan' },
+      ],
+    })
+    const [sam, maya] = event.participants
+    const receipt = {
+      eventId: event._id,
+      merchant: 'Groceries',
+      date: '2026-11-25',
+      payerId: sam._id,
+      split: 'equal',
+    }
+    await Receipt.create([
+      {
+        ...receipt,
+        totalCents: 1000,
+        shares: [
+          { participantId: sam._id, amountCents: 500 },
+          { participantId: maya._id, amountCents: 500 },
+        ],
+      },
+      {
+        ...receipt,
+        totalCents: 250,
+        shares: [{ participantId: maya._id, amountCents: 250 }],
+      },
+    ])
+
+    try {
+      const res = await getEvents()
+      const listed = res.body.find(item => item.id === event.id)
+      expect(listed).to.include({ participantCount: 3, totalCents: 1250 })
+    } finally {
+      await Receipt.deleteMany({ eventId: event._id })
+    }
   })
 
   it("leaves out another organizer's events", async () => {
@@ -161,6 +206,31 @@ it('returns 400 when the payer is not in the event', async () => {
   expect(res).to.have.status(400)
 })
 
+it('returns 400 when a share belongs to a participant from another event', async () => {
+  const receipt = makeReceipt()
+  receipt.shares[1].participantId = 'p_cabin_priya'
+
+  const res = await request
+    .execute(app)
+    .post('/api/events/evt_lisbon/receipts')
+    .send(receipt)
+
+  expect(res).to.have.status(400)
+  expect(res.body.error).to.equal('Choose a participant from this event.')
+})
+
+it('returns 400 when the total is a string instead of a number', async () => {
+  const receipt = makeReceipt()
+  receipt.totalCents = '1000'
+
+  const res = await request
+    .execute(app)
+    .post('/api/events/evt_lisbon/receipts')
+    .send(receipt)
+
+  expect(res).to.have.status(400)
+})
+
 it('returns 400 when nobody is included', async () => {
   const receipt = makeReceipt()
   receipt.shares = []
@@ -241,6 +311,16 @@ describe('POST /api/events', () => {
     const saved = await Event.findById(res.body.id)
     expect(saved.organizer.toString()).to.equal(user.id)
     expect(saved.inviteCode).to.equal(res.body.inviteCode)
+  })
+
+  it('adds the organizer as the first person in the event', async () => {
+    const res = await postEvent({ name: 'Ski trip' })
+    const saved = await Event.findById(res.body.id)
+    expect(saved.participants).to.have.lengthOf(1)
+    // an account without a name is shown by the start of its email
+    expect(saved.participants[0].name).to.equal('sam')
+    expect(saved.participants[0].role).to.equal('organizer')
+    expect(saved.participants[0].user.toString()).to.equal(user.id)
   })
 
   for (const [label, body] of [
