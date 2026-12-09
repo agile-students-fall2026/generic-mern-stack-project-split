@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import EventClosureContext from '../EventClosureContext.js'
-import { backend } from '../api.js'
+import { backend, getEventDetails } from '../api.js'
 import Button from '../components/Button.jsx'
 import Layout from '../components/Layout.jsx'
 import TextField from '../components/TextField.jsx'
@@ -69,8 +69,7 @@ function AddReceipt({ addReceipt }) {
   const [percentages, setPercentages] = useState([])
 
   useEffect(() => {
-    backend
-      .get('/api/events/' + encodeURIComponent(eventId))
+    getEventDetails(eventId)
       .then(response => {
         const data = response.data
         if (data.id !== eventId || !Array.isArray(data.participants)) {

@@ -15,4 +15,15 @@ export const backend = axios.create({
   baseURL: import.meta.env.VITE_BACKEND || 'http://localhost:3000',
 })
 
+export function getEventDetails(eventId) {
+  const token = localStorage.getItem('splitToken')
+  const headers = {}
+
+  if (token) {
+    headers.Authorization = 'JWT ' + token
+  }
+
+  return backend.get('/api/events/' + encodeURIComponent(eventId), { headers })
+}
+
 export default api

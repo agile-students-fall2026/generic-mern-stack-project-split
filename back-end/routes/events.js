@@ -5,6 +5,10 @@ import multer from 'multer'
 import mongoose from 'mongoose'
 import requireAuth from '../middleware/require-auth.js'
 import Event from '../models/Event.js'
+
+import Receipt from '../models/Receipt.js'
+import { calculateBalances } from '../services/balances.js'
+
 import newEvent from '../mock/create-event.json' with { type: 'json' }
 
 import events from '../mock/events.json' with { type: 'json' }
@@ -55,19 +59,58 @@ router.post('/', (req, res) => {
 
 const eventDetails = [lisbon, cabin, created, settling]
 
-router.get('/:eventId', (req, res) => {
+function requireAuthForSavedEvent(req, res, next) {
+  if (mongoose.isValidObjectId(req.params.eventId)) {
+    return requireAuth(req, res, next)
+  }
+
+  next()
+}
+
+router.get('/:eventId', requireAuthForSavedEvent, async (req, res) => {
   const eventId = req.params.eventId
+  const notFound = { error: 'Event not found.' }
 
-  for (let i = 0; i < eventDetails.length; i++) {
-    const event = eventDetails[i]
+  if (!mongoose.isValidObjectId(eventId)) {
+    for (const event of eventDetails) {
+      if (event.id === eventId) {
+        return res.json(event)
+      }
+    }
 
-    if (event.id === eventId) {
-      res.json(event)
-      return
+    return res.status(404).json(notFound)
+  }
+
+  const event = await Event.findById(eventId)
+  if (!event) {
+    return res.status(404).json(notFound)
+  }
+
+  const userId = req.user._id
+  let canView = event.organizer.equals(userId)
+
+  for (const person of event.participants) {
+    if (person.user && person.user.equals(userId)) {
+      canView = true
+      break
     }
   }
 
-  res.status(404).json({ error: 'Event not found.' })
+  if (!canView) {
+    return res.status(404).json(notFound)
+  }
+
+  const receipts = await Receipt.find({ eventId: event._id })
+  const participantIds = event.participants.map(person => person._id)
+
+  return res.json({
+    ...event.toJSON(),
+    participants: event.participants.map(person => person.toJSON()),
+    receipts,
+    balances: calculateBalances(participantIds, receipts),
+    settlement: { all: [], fewest: [] },
+    settlementReady: false,
+  })
 })
 
 // Mock response only: eligibility is checked by the front-end for this sprint.

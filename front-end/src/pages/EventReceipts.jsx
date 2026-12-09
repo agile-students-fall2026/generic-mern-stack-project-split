@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import EventClosureContext from '../EventClosureContext.js'
-import { backend } from '../api.js'
+import { backend, getEventDetails } from '../api.js'
 import JoinedEventsContext from '../JoinedEventsContext.js'
 import Layout from '../components/Layout.jsx'
 import BottomNav from '../components/BottomNav.jsx'
@@ -58,10 +58,7 @@ function EventReceipts() {
 
   // load the event and the signed in user from the back-end (#119)
   useEffect(() => {
-    Promise.all([
-      backend.get(`/api/events/${encodeURIComponent(eventId)}`),
-      backend.get('/api/user'),
-    ])
+    Promise.all([getEventDetails(eventId), backend.get('/api/user')])
       .then(([eventResponse, userResponse]) => {
         setEvent(eventResponse.data)
         setUser(userResponse.data)
