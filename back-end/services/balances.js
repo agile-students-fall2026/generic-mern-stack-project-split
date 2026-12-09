@@ -10,20 +10,25 @@ function addCents(total, amount) {
   return result
 }
 
-export function calculateBalances(receipts) {
+export function calculateBalances(participantIds, receipts) {
   const balances = new Map()
 
-  function balanceFor(participantId) {
+  for (const participantId of participantIds) {
     const id = participantId.toString()
-    if (!balances.has(id)) {
-      balances.set(id, {
-        participantId: id,
-        paidCents: 0,
-        shareCents: 0,
-        netCents: 0,
-      })
+    balances.set(id, {
+      participantId: id,
+      paidCents: 0,
+      shareCents: 0,
+      netCents: 0,
+    })
+  }
+
+  function balanceFor(participantId) {
+    const balance = balances.get(participantId.toString())
+    if (!balance) {
+      throw new Error('Receipt references a participant outside this event.')
     }
-    return balances.get(id)
+    return balance
   }
 
   for (const receipt of receipts) {
@@ -46,9 +51,10 @@ export function calculateBalances(receipts) {
   return [...balances.values()]
 }
 
-// Internal service: the calling route must authorize access to the event first.
-// Stage 2 adds zero balances for participants absent from receipts using #180.
-export async function getReceiptBalances(eventId) {
-  const receipts = await Receipt.find({ eventId }).lean()
-  return calculateBalances(receipts)
+// Internal service: pass an event already loaded and authorized by the route.
+// Use participant IDs, not account IDs: guests do not have user accounts.
+export async function getEventBalances(event) {
+  const receipts = await Receipt.find({ eventId: event._id }).lean()
+  const participantIds = event.participants.map(person => person._id)
+  return calculateBalances(participantIds, receipts)
 }
