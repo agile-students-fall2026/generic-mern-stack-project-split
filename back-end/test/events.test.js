@@ -178,6 +178,16 @@ describe('POST /api/events', () => {
     expect(saved.inviteCode).to.equal(res.body.inviteCode)
   })
 
+  it('adds the organizer as the first person in the event', async () => {
+    const res = await postEvent({ name: 'Ski trip' })
+    const saved = await Event.findById(res.body.id)
+    expect(saved.participants).to.have.lengthOf(1)
+    // an account without a name is shown by the start of its email
+    expect(saved.participants[0].name).to.equal('sam')
+    expect(saved.participants[0].role).to.equal('organizer')
+    expect(saved.participants[0].user.toString()).to.equal(user.id)
+  })
+
   for (const [label, body] of [
     ['is missing', {}],
     ['is blank', { name: '   ' }],
