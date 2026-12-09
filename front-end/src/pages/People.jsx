@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import EventClosureContext from '../EventClosureContext.js'
-import { backend } from '../api.js'
+import { authHeaders, backend, isDatabaseId, loadSavedEvent } from '../api.js'
 import Layout from '../components/Layout.jsx'
 import BottomNav from '../components/BottomNav.jsx'
 import ListRow from '../components/ListRow.jsx'
@@ -105,18 +105,6 @@ function mergeParticipants(event, sourceId, targetId) {
   }
 }
 
-// events saved in MongoDB have 24-character ids; the mock events have ids
-// like evt_lisbon until every screen moves to the database
-function isDatabaseId(eventId) {
-  return /^[0-9a-f]{24}$/i.test(eventId)
-}
-
-// the sign in header the back end needs for saved events (#195, #196)
-function authHeaders() {
-  const token = localStorage.getItem('splitToken')
-  return token ? { Authorization: 'JWT ' + token } : {}
-}
-
 function People() {
   const { eventId } = useParams()
   // Reset page state if navigation changes the event without unmounting the route.
@@ -153,21 +141,12 @@ function PeopleEvent({ eventId }) {
   useEffect(() => {
     let cancelled = false
 
-    // a saved event: its people come from MongoDB, for its members only (#195)
+    // a saved event: its people (#195) and receipts (#201) come from MongoDB,
+    // for its members only
     if (isDatabaseId(eventId)) {
-      backend
-        .get(`/api/events/${encodeURIComponent(eventId)}/participants`, {
-          headers: authHeaders(),
-        })
-        .then(response => {
-          if (cancelled) return
-          // receipts and payments are not saved yet (#201), so start empty
-          setEvent({
-            ...response.data,
-            receipts: [],
-            balances: [],
-            settlement: { all: [], fewest: [] },
-          })
+      loadSavedEvent(eventId)
+        .then(savedEvent => {
+          if (!cancelled) setEvent(savedEvent)
         })
         .catch(error => {
           if (cancelled) return

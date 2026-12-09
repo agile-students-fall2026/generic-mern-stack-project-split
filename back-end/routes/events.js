@@ -5,6 +5,7 @@ import multer from 'multer'
 import mongoose from 'mongoose'
 import requireAuth from '../middleware/require-auth.js'
 import Event from '../models/Event.js'
+import Receipt from '../models/Receipt.js'
 import newEvent from '../mock/create-event.json' with { type: 'json' }
 
 import events from '../mock/events.json' with { type: 'json' }
@@ -110,6 +111,26 @@ router.get('/:eventId/participants', requireAuth, async (req, res) => {
   }
   // participant JSON leaves out each guest's return token
   res.json({ ...event.toJSON(), participants: event.participants })
+})
+
+// the receipt list for an event saved in MongoDB (#201). Like the People
+// screen, only someone in the event gets it, and only this event's receipts
+router.get('/:eventId/receipts', requireAuth, async (req, res) => {
+  const notFound = { error: 'Event not found.' }
+  if (!isDatabaseId(req.params.eventId)) {
+    return res.status(404).json(notFound)
+  }
+  const event = await Event.findById(req.params.eventId)
+  if (!event || !isMember(event, req.user._id)) {
+    return res.status(404).json(notFound)
+  }
+  // oldest first, like the mock data; receipts on the same day stay in the
+  // order they were added
+  const receipts = await Receipt.find({ eventId: event._id }).sort({
+    date: 1,
+    _id: 1,
+  })
+  res.json(receipts)
 })
 
 // Mock response only: eligibility is checked by the front-end for this sprint.
