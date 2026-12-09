@@ -79,6 +79,26 @@ function isDatabaseId(id) {
   return mongoose.isObjectIdOrHexString(id)
 }
 
+// A receipt write and a close request for the same event must not overlap.
+const eventWrites = new Map()
+function serializeEventWrite(handler) {
+  return async (req, res) => {
+    const { eventId } = req.params
+    if (!isDatabaseId(eventId)) return handler(req, res)
+
+    const key = eventId.toLowerCase()
+    const previous = eventWrites.get(key) ?? Promise.resolve()
+    const result = previous.then(() => handler(req, res))
+    const finished = result.catch(() => {})
+    eventWrites.set(key, finished)
+    try {
+      return await result
+    } finally {
+      if (eventWrites.get(key) === finished) eventWrites.delete(key)
+    }
+  }
+}
+
 // the organizer, or a participant linked to the user's account
 function isMember(event, userId) {
   return (
@@ -151,7 +171,43 @@ router.get('/:eventId/settlement', requireAuth, async (req, res) => {
   res.json(await getEventSettlement(event))
 })
 
-// Mock response only: eligibility is checked by the front-end for this sprint.
+// Saved events use the standard settlement plan shown when an event is closed.
+router.post(
+  '/:eventId/close',
+  (req, res, next) =>
+    isDatabaseId(req.params.eventId) ? next() : next('route'),
+  requireAuth,
+  serializeEventWrite(async (req, res) => {
+    const event = await Event.findById(req.params.eventId)
+    if (!event || !isMember(event, req.user._id)) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+    if (!event.organizer.equals(req.user._id)) {
+      return res
+        .status(403)
+        .json({ error: 'Only the organizer can close this event.' })
+    }
+    if (event.status === 'closed') return res.json(event)
+
+    const { all } = await getEventSettlement(event)
+    if (all.some(transfer => transfer.status !== 'confirmed')) {
+      return res.status(409).json({
+        error: 'All payments must be confirmed before closing this event.',
+      })
+    }
+
+    const closed = await Event.findOneAndUpdate(
+      { _id: event._id, status: 'active' },
+      { $set: { status: 'closed', closedAt: new Date() } },
+      { returnDocument: 'after' },
+    )
+    const saved = closed ?? (await Event.findById(event._id))
+    if (!saved) return res.status(404).json({ error: 'Event not found.' })
+    res.json(saved)
+  }),
+)
+
+// Mock events still rely on the front end to check eligibility.
 // Return a closed copy without changing the shared event or settlement data.
 router.post('/:eventId/close', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
@@ -234,10 +290,13 @@ router.post(
   (req, res, next) =>
     isDatabaseId(req.params.eventId) ? next() : next('route'),
   requireAuth,
-  async (req, res) => {
+  serializeEventWrite(async (req, res) => {
     const event = await Event.findById(req.params.eventId)
     if (!event || !isMember(event, req.user._id)) {
       return res.status(404).json({ error: 'Event not found.' })
+    }
+    if (event.status === 'closed') {
+      return res.status(409).json({ error: 'This event is closed.' })
     }
 
     // the payment must be in the plan the person is looking at
@@ -280,7 +339,7 @@ router.post(
         .json({ error: 'Only a payment marked as paid can be confirmed.' })
     }
     res.json({ ...transfer, status: payment.status })
-  },
+  }),
 )
 
 // the mock version of confirming a payment (#138): replies with the new state
@@ -319,7 +378,7 @@ function requireAuthForSavedReceipt(req, res, next) {
 router.post(
   '/:eventId/receipts',
   requireAuthForSavedReceipt,
-  async (req, res) => {
+  serializeEventWrite(async (req, res) => {
     const eventId = req.params.eventId
     const isSavedEvent = mongoose.isObjectIdOrHexString(eventId)
     let event = null
@@ -482,7 +541,7 @@ router.post(
       photoUrl: photoUrl,
       shares: shares,
     })
-  },
+  }),
 )
 
 // the organizer renames someone in an event saved in MongoDB, and the new
