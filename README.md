@@ -1,6 +1,6 @@
 # Split
 
-Split- a web app for sharing expenses on trips and at group events between mulitple users. We're building it so a group can keep receipts and figure out who owes whom with ease, making everybody even at no time!
+Split is a web app for sharing expenses on trips and at group events between multiple users. We're building it so a group can keep receipts and figure out who owes whom with ease, making everybody even in no time!
 
 ## Product Vision
 
@@ -124,10 +124,10 @@ const loaded = result?.eventId === eventId
 | `scan-receipt.json` | receipt photo reading, with a `read` and a `failed` result                                                                           |
 
 - Amounts are whole cents (`31900` is $319.00). Dates are `YYYY-MM-DD`.
-- Responses to actions are fixed files, so keep what the user typed (for example the event name) and take only the generated fields (id, invite code, return link) from the response. Changes made in the app live in React state and reset on reload; events created in the app are shared through `src/CreatedEventsContext.js` so My Events shows them.
+- Responses to actions are fixed files, so keep what the user typed (for example the event name) and take only the generated fields (id, invite code, return link) from the response. Changes made in the app live in React state and reset on reload.
 - Joining an event with an invite link remembers who you are in it (`src/JoinedEventsContext.js`), so Settle up shows your own payments and the Mark paid button. To try it, open `/join/lis-9K2D`, join, then Continue to event and Settle up.
 - `evt_lisbon` starts with every payment `unpaid`. `evt_lisbon_settling` is the same trip later on, with Maya's payment to Alex `pending` and the rest `confirmed`. It is not in `events.json`, so open it by URL, for example `/events/evt_lisbon_settling/settle-up`.
-- Receipt photos are [Picsum](https://picsum.photos/) URLs stored in the JSON, such as `https://picsum.photos/seed/r_pingo/800/500`.
+- Receipt photos are [Picsum](https://picsum.photos/) URLs stored in the JSON, such as this [example receipt photo](https://picsum.photos/seed/r_pingo/800/500).
 - A missing mock file makes `api` reject the request, so handle it in `.catch`.
 - A picked receipt photo is stored and "read" by the back-end: a file whose name contains `blurry` (for example `blurry-receipt.jpg`) comes back unread, and any other photo comes back as Pingo Doce, $36.00.
 
@@ -189,9 +189,9 @@ Before `npm run dev`, set `MONGODB_URI` in `back-end/.env` to the team's MongoDB
 
 Also set `JWT_SECRET` to a long random string, for example the output of `node -e "console.log(crypto.randomBytes(32).toString('hex'))"`. The server signs sign-in tokens with it, and they expire after `JWT_EXP_DAYS` days. A protected route needs the header `Authorization: JWT <token>`.
 
-Then open http://localhost:3000/api in your browser. To use another port, change `PORT` in `back-end/.env`, then restart `npm run dev`, and set `VITE_BACKEND` in `front-end/.env` to the new address.
+Then open [the API status page](http://localhost:3000/api) in your browser. To use another port, change `PORT` in `back-end/.env`, then restart `npm run dev`, and set `VITE_BACKEND` in `front-end/.env` to the new address.
 
-Browsers only let a page at the address in `FRONT_END_DOMAIN` read the server's replies. If the front-end starts on a port other than 5173, set that address in `back-end/.env` and restart.
+Browsers only let a page at an address in `FRONT_END_DOMAIN` read the server's replies. It allows both `http://localhost:5173` and `http://127.0.0.1:5173`, separated by a comma, because browsers treat those as different addresses. If the front-end starts on a port other than 5173, change both addresses in `back-end/.env` and restart.
 
 ### Demo data
 
@@ -201,7 +201,7 @@ To fill the database in `MONGODB_URI` with the demo organizer and events, run fr
 npm run seed
 ```
 
-It adds the organizer Alex (`alex@example.com`) with the active Lisbon trip and the closed Hudson Valley cabin from the mock data. When it creates Alex, the password is `SEED_PASSWORD` from `back-end/.env`, or `split-demo` if it is not set. If an account with that email already exists, its name and password stay as they are. Running it again updates the same events instead of adding copies. It also adds each event's people from the mock data, but only while the event has nobody yet, so running it again keeps everyone's return link. It does not add receipts yet, because receipts are not stored until #181.
+It adds the organizer Alex (`alex@example.com`) with the active Lisbon trip and the closed Hudson Valley cabin from the mock data. When it creates Alex, the password is `SEED_PASSWORD` from `back-end/.env`, or `split-demo` if it is not set. If an account with that email already exists, its name and password stay as they are. Running it again updates the same events instead of adding copies. It also adds each event's people and receipts from the mock data, but only while the event has none yet, so running it again keeps everyone's return link and never makes copies.
 
 ### Test database
 
@@ -214,6 +214,30 @@ npm test
 ```
 
 The tests connect to `mongodb://127.0.0.1:27017/split-test`, or to `MONGODB_TEST_URI` if you set it in the shell or in `back-end/.env`. Its database name must end in `-test`, because the tests delete that database when they finish. Stop the database with `docker compose down`.
+
+### Run Split locally with MongoDB
+
+From the repository root, start Docker Desktop, then run:
+
+```bash
+docker compose up -d &&
+JWT_SECRET="$(openssl rand -hex 32)" \
+JWT_EXP_DAYS=1 \
+MONGODB_URI='mongodb://127.0.0.1:27017/split-demo' \
+npm --prefix back-end start
+```
+
+- `MONGODB_URI` points to the local demo database.
+- `JWT_SECRET` signs tokens. This command generates a local secret; tokens from a previous run may require signing in again.
+- `JWT_EXP_DAYS` is a number of days. Use `1`, not `1d`. If it is missing, sign-up and sign-in may fail when the server tries to issue a token.
+
+Keep the back-end terminal open. From the repository root in a second terminal, run:
+
+```bash
+npm --prefix front-end run dev
+```
+
+Open the URL printed by Vite, usually `http://localhost:5173/`. Port 3000 is the API, not the web app. Keep local secrets in `back-end/.env` or your shell; do not commit them. Use the separate test database for automated tests, not `split-demo`.
 
 ### Other commands
 

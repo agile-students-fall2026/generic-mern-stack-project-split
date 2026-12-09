@@ -1,13 +1,17 @@
-import { randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { Router } from 'express'
+import { body, validationResult } from 'express-validator'
 import multer from 'multer'
 import mongoose from 'mongoose'
 import requireAuth from '../middleware/require-auth.js'
 import Event from '../models/Event.js'
-import newEvent from '../mock/create-event.json' with { type: 'json' }
-
-import events from '../mock/events.json' with { type: 'json' }
+import { mergeParticipants } from '../services/merge-participants.js'
+import Receipt from '../models/Receipt.js'
+import SettlementPayment from '../models/SettlementPayment.js'
+import { calculateBalances } from '../services/balances.js'
+import { getEventSettlement } from '../services/settlement.js'
+import { saveEqualSplitReceipt } from '../services/saveEqualSplitReceipt.js'
 
 import lisbon from '../mock/events/evt_lisbon.json' with { type: 'json' }
 import cabin from '../mock/events/evt_cabin.json' with { type: 'json' }
@@ -40,59 +44,302 @@ const uploadPhoto = multer({
   limits: { fileSize: 10 * 1024 * 1024, files: 1 },
 }).single('photo')
 
-router.get('/', (req, res) => {
-  res.json(events)
+// the rows My Events shows: each event with how many people are in it and
+// what its receipts add up to
+async function toListItems(events) {
+  const totals = await Receipt.aggregate([
+    { $match: { eventId: { $in: events.map(event => event._id) } } },
+    { $group: { _id: '$eventId', totalCents: { $sum: '$totalCents' } } },
+  ])
+  const totalOf = new Map(
+    totals.map(total => [total._id.toString(), total.totalCents]),
+  )
+  return events.map(event => {
+    const { id, name, status, startDate, endDate, closedAt } = event.toJSON()
+    return {
+      id,
+      name,
+      status,
+      startDate,
+      endDate,
+      closedAt,
+      participantCount: event.participants.length,
+      totalCents: totalOf.get(id) ?? 0,
+    }
+  })
+}
+
+router.get('/', requireAuth, async (req, res) => {
+  // closed events first, newest closing first; active ones have no closedAt
+  const events = await Event.find({ organizer: req.user._id }).sort({
+    closedAt: -1,
+    _id: -1,
+  })
+  res.json(await toListItems(events))
 })
 
-router.post('/', (req, res) => {
-  // req.body is undefined when the request has no JSON body
-  const name = req.body?.name
-  if (typeof name !== 'string' || !name.trim()) {
-    return res.status(400).json({ error: 'Enter a name for your event.' })
+// left out: 0, O, 1, and I, which are easy to misread
+const inviteCharacters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+// like "por-4F7P": three letters of the event name and four random characters
+function makeInviteCode(name) {
+  const letters = name
+    .normalize('NFD')
+    .toLowerCase()
+    .replace(/[^a-z]/g, '')
+  let code = letters.slice(0, 3).padEnd(3, 'x') + '-'
+  for (let i = 0; i < 4; i++) {
+    code += inviteCharacters[randomInt(inviteCharacters.length)]
   }
-  res.status(201).json({ ...newEvent, name: name.trim() })
-})
+  return code
+}
+
+router.post(
+  '/',
+  requireAuth,
+  // isString runs first, because trim would turn a number into text
+  body('name', 'Enter a name for your event.')
+    .isString()
+    .bail()
+    .trim()
+    .notEmpty()
+    .bail()
+    .isLength({ max: 100 })
+    .withMessage('Use 100 characters or fewer for the event name.'),
+  async (req, res) => {
+    const errors = validationResult(req)
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ error: errors.array()[0].msg })
+    }
+    const name = req.body.name
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const event = await Event.create({
+          name,
+          organizer: req.user._id,
+          inviteCode: makeInviteCode(name),
+          // the organizer is the first person in the event. Register does not
+          // ask for a name yet, so the start of the email stands in for it
+          participants: [
+            {
+              name: req.user.name || req.user.email.split('@')[0],
+              user: req.user._id,
+              role: 'organizer',
+            },
+          ],
+        })
+        return res.status(201).json({
+          ...event.toJSON(),
+          participantCount: event.participants.length,
+          totalCents: 0,
+        })
+      } catch (error) {
+        // another event drew the same code, so draw again, a few times at most
+        if (error.code !== 11000 || !error.keyPattern?.inviteCode) throw error
+        if (attempt === 5) throw error
+      }
+    }
+  },
+)
 
 const eventDetails = [lisbon, cabin, created, settling]
 
-router.get('/:eventId', (req, res) => {
+function requireAuthForSavedEvent(req, res, next) {
+  if (mongoose.isValidObjectId(req.params.eventId)) {
+    return requireAuth(req, res, next)
+  }
+
+  next()
+}
+
+router.get('/:eventId', requireAuthForSavedEvent, async (req, res) => {
   const eventId = req.params.eventId
+  const notFound = { error: 'Event not found.' }
 
-  for (let i = 0; i < eventDetails.length; i++) {
-    const event = eventDetails[i]
+  if (!mongoose.isValidObjectId(eventId)) {
+    for (const event of eventDetails) {
+      if (event.id === eventId) {
+        return res.json(event)
+      }
+    }
 
-    if (event.id === eventId) {
-      res.json(event)
-      return
+    return res.status(404).json(notFound)
+  }
+
+  const event = await Event.findById(eventId)
+  if (!event) {
+    return res.status(404).json(notFound)
+  }
+
+  const userId = req.user._id
+  let canView = event.organizer.equals(userId)
+
+  for (const person of event.participants) {
+    if (person.user && person.user.equals(userId)) {
+      canView = true
+      break
     }
   }
 
-  res.status(404).json({ error: 'Event not found.' })
+  if (!canView) {
+    return res.status(404).json(notFound)
+  }
+
+  const receipts = await Receipt.find({ eventId: event._id })
+  const participantIds = event.participants.map(person => person._id)
+
+  return res.json({
+    ...event.toJSON(),
+    participants: event.participants.map(person => person.toJSON()),
+    receipts,
+    balances: calculateBalances(participantIds, receipts),
+    settlement: { all: [], fewest: [] },
+    settlementReady: false,
+  })
 })
 
-// Mock response only: eligibility is checked by the front-end for this sprint.
-// Return a closed copy without changing the shared event or settlement data.
+// a MongoDB id is 24 hex characters; mock ids look like evt_lisbon
+function isDatabaseId(id) {
+  return mongoose.isObjectIdOrHexString(id)
+}
+
+// A receipt write and a close request for the same event must not overlap.
+const eventWrites = new Map()
+function serializeEventWrite(handler) {
+  return async (req, res) => {
+    const { eventId } = req.params
+    if (!isDatabaseId(eventId)) return handler(req, res)
+
+    const key = eventId.toLowerCase()
+    const previous = eventWrites.get(key) ?? Promise.resolve()
+    const result = previous.then(() => handler(req, res))
+    const finished = result.catch(() => {})
+    eventWrites.set(key, finished)
+    try {
+      return await result
+    } finally {
+      if (eventWrites.get(key) === finished) eventWrites.delete(key)
+    }
+  }
+}
+
+// the organizer, or a participant linked to the user's account
+function isMember(event, userId) {
+  return (
+    event.organizer.equals(userId) ||
+    event.participants.some(person => person.user?.equals(userId))
+  )
+}
+
+// the new name from a rename request, or the error to show (#196)
+function checkName(body) {
+  // req.body is undefined when the request has no JSON body
+  const name = body?.name
+  if (typeof name !== 'string' || !name.trim()) {
+    return { error: 'Enter a name.' }
+  }
+  if (name.trim().length > 50) {
+    return { error: 'Name must be at most 50 characters.' }
+  }
+  return { name: name.trim() }
+}
+
 // the People screen for an event saved in MongoDB (#195). Only someone in the
 // event (its organizer, or a participant linked to their account) gets the
 // list; for anyone else the event does not exist, so other events stay hidden
 router.get('/:eventId/participants', requireAuth, async (req, res) => {
   const notFound = { error: 'Event not found.' }
-  if (!mongoose.isValidObjectId(req.params.eventId)) {
+  if (!isDatabaseId(req.params.eventId)) {
     return res.status(404).json(notFound)
   }
   const event = await Event.findById(req.params.eventId)
-  const userId = req.user._id
-  const isMember =
-    event &&
-    (event.organizer.equals(userId) ||
-      event.participants.some(person => person.user?.equals(userId)))
-  if (!isMember) {
+  if (!event || !isMember(event, req.user._id)) {
     return res.status(404).json(notFound)
   }
   // participant JSON leaves out each guest's return token
-  res.json({ ...event.toJSON(), participants: event.participants })
+  res.json({
+    ...event.toJSON(),
+    participants: event.participants,
+    viewerIsOrganizer: event.organizer.equals(req.user._id),
+    viewerParticipantId:
+      event.participants.find(person => person.user?.equals(req.user._id))
+        ?.id ?? null,
+  })
 })
 
+// the receipt list for an event saved in MongoDB (#201). Like the People
+// screen, only someone in the event gets it, and only this event's receipts
+router.get('/:eventId/receipts', requireAuth, async (req, res) => {
+  const notFound = { error: 'Event not found.' }
+  if (!isDatabaseId(req.params.eventId)) {
+    return res.status(404).json(notFound)
+  }
+  const event = await Event.findById(req.params.eventId)
+  if (!event || !isMember(event, req.user._id)) {
+    return res.status(404).json(notFound)
+  }
+  // oldest first, like the mock data; receipts on the same day stay in the
+  // order they were added
+  const receipts = await Receipt.find({ eventId: event._id }).sort({
+    date: 1,
+    _id: 1,
+  })
+  res.json(receipts)
+})
+
+// the standard Settle up plan for an event saved in MongoDB, worked out from
+// its saved receipts (#205). Like the other saved event routes, only someone
+// in the event gets it
+router.get('/:eventId/settlement', requireAuth, async (req, res) => {
+  const notFound = { error: 'Event not found.' }
+  if (!isDatabaseId(req.params.eventId)) {
+    return res.status(404).json(notFound)
+  }
+  const event = await Event.findById(req.params.eventId)
+  if (!event || !isMember(event, req.user._id)) {
+    return res.status(404).json(notFound)
+  }
+  res.json(await getEventSettlement(event))
+})
+
+// Saved events use the standard settlement plan shown when an event is closed.
+router.post(
+  '/:eventId/close',
+  (req, res, next) =>
+    isDatabaseId(req.params.eventId) ? next() : next('route'),
+  requireAuth,
+  serializeEventWrite(async (req, res) => {
+    const event = await Event.findById(req.params.eventId)
+    if (!event || !isMember(event, req.user._id)) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+    if (!event.organizer.equals(req.user._id)) {
+      return res
+        .status(403)
+        .json({ error: 'Only the organizer can close this event.' })
+    }
+    if (event.status === 'closed') return res.json(event)
+
+    const { all } = await getEventSettlement(event)
+    if (all.some(transfer => transfer.status !== 'confirmed')) {
+      return res.status(409).json({
+        error: 'All payments must be confirmed before closing this event.',
+      })
+    }
+
+    const closed = await Event.findOneAndUpdate(
+      { _id: event._id, status: 'active' },
+      { $set: { status: 'closed', closedAt: new Date() } },
+      { returnDocument: 'after' },
+    )
+    const saved = closed ?? (await Event.findById(event._id))
+    if (!saved) return res.status(404).json({ error: 'Event not found.' })
+    res.json(saved)
+  }),
+)
+
+// Mock events still rely on the front end to check eligibility.
+// Return a closed copy without changing the shared event or settlement data.
 router.post('/:eventId/close', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
   if (!event) {
@@ -105,6 +352,47 @@ router.post('/:eventId/close', (req, res) => {
     closedAt: event.closedAt ?? new Date().toISOString(),
   })
 })
+
+// Database events use persistent merges; legacy demo ids keep their mock route.
+router.post(
+  '/:eventId/participants/merge',
+  (req, res, next) => {
+    if (!mongoose.isObjectIdOrHexString(req.params.eventId))
+      return next('route')
+    requireAuth(req, res, next)
+  },
+  async (req, res, next) => {
+    const { sourceId, targetId } = req.body ?? {}
+    if (
+      typeof sourceId !== 'string' ||
+      typeof targetId !== 'string' ||
+      !mongoose.isObjectIdOrHexString(sourceId) ||
+      !mongoose.isObjectIdOrHexString(targetId)
+    ) {
+      return res
+        .status(400)
+        .json({ error: 'Provide valid sourceId and targetId.' })
+    }
+    try {
+      const result = await mergeParticipants(
+        req.params.eventId,
+        req.user._id,
+        sourceId,
+        targetId,
+      )
+      res.json(result)
+    } catch (error) {
+      if (error.status)
+        return res.status(error.status).json({ error: error.message })
+      if (error.name === 'ValidationError' || error instanceof RangeError) {
+        return res
+          .status(409)
+          .json({ error: 'The stored amounts cannot be merged consistently.' })
+      }
+      next(error)
+    }
+  },
+)
 
 router.post('/:eventId/participants/merge', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
@@ -165,6 +453,69 @@ router.post('/:eventId/payments/mark-paid', (req, res) => {
 
 // the receiver confirms the money arrived (#137): a pending payment becomes
 // confirmed. Like mark paid, it replies with the new state and saves nothing
+// the person receiving a payment in an event saved in MongoDB confirms that
+// the money arrived, and the confirmation is saved (#208). Mock ids skip to
+// the next route below. Every check runs before anything is saved, so a
+// refused request leaves the stored payment as it was
+router.post(
+  '/:eventId/payments/confirm',
+  (req, res, next) =>
+    isDatabaseId(req.params.eventId) ? next() : next('route'),
+  requireAuth,
+  serializeEventWrite(async (req, res) => {
+    const event = await Event.findById(req.params.eventId)
+    if (!event || !isMember(event, req.user._id)) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+    if (event.status === 'closed') {
+      return res.status(409).json({ error: 'This event is closed.' })
+    }
+
+    // the payment must be in the plan the person is looking at
+    const { fromId, toId, plan = 'all' } = req.body ?? {}
+    const settlement = await getEventSettlement(event)
+    const transfer =
+      Object.hasOwn(settlement, plan) &&
+      settlement[plan].find(
+        item => item.fromId === fromId && item.toId === toId,
+      )
+    if (!transfer) {
+      return res.status(404).json({ error: 'Payment not found.' })
+    }
+
+    // only the person the money goes to can say it arrived
+    const recipient = event.participants.id(transfer.toId)
+    if (!recipient.user?.equals(req.user._id)) {
+      return res.status(403).json({
+        error: 'Only the person receiving this payment can confirm it.',
+      })
+    }
+
+    // pending to confirmed is the only change allowed. The status is part of
+    // the search, so an unpaid or already confirmed payment is never changed,
+    // even if two confirmations arrive at once
+    const payment = await SettlementPayment.findOneAndUpdate(
+      {
+        eventId: event._id,
+        payerId: transfer.fromId,
+        recipientId: transfer.toId,
+        amountCents: transfer.amountCents,
+        status: 'pending',
+      },
+      { $set: { status: 'confirmed' } },
+      { new: true },
+    )
+    if (!payment) {
+      return res
+        .status(409)
+        .json({ error: 'Only a payment marked as paid can be confirmed.' })
+    }
+    res.json({ ...transfer, status: payment.status })
+  }),
+)
+
+// the mock version of confirming a payment (#138): replies with the new state
+// and saves nothing
 router.post('/:eventId/payments/confirm', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
   if (!event) {
@@ -189,129 +540,219 @@ router.post('/:eventId/payments/confirm', (req, res) => {
   res.json({ ...transfer, status: 'confirmed' })
 })
 
-router.post('/:eventId/receipts', (req, res) => {
-  const eventId = req.params.eventId
-  let event = null
-
-  for (const item of eventDetails) {
-    if (item.id === eventId) {
-      event = item
-      break
-    }
+function requireAuthForSavedReceipt(req, res, next) {
+  if (mongoose.isObjectIdOrHexString(req.params.eventId)) {
+    return requireAuth(req, res, next)
   }
+  next()
+}
 
-  if (!event) {
-    return res.status(404).json({ error: 'Event not found.' })
-  }
+router.post(
+  '/:eventId/receipts',
+  requireAuthForSavedReceipt,
+  serializeEventWrite(async (req, res) => {
+    const eventId = req.params.eventId
+    const isSavedEvent = mongoose.isObjectIdOrHexString(eventId)
+    let event = null
 
-  const receipt = req.body
-  if (!receipt) {
-    return res.status(400).json({ error: 'Enter a positive total in cents.' })
-  }
-
-  const totalCents = receipt.totalCents
-  if (!Number.isSafeInteger(totalCents) || totalCents <= 0) {
-    return res.status(400).json({ error: 'Enter a positive total in cents.' })
-  }
-
-  let payerFound = false
-  for (const person of event.participants) {
-    if (person.id === receipt.payerId) {
-      payerFound = true
-    }
-  }
-
-  if (!payerFound) {
-    return res.status(400).json({ error: 'Choose a participant who paid.' })
-  }
-
-  const shares = receipt.shares
-  if (!Array.isArray(shares) || shares.length === 0) {
-    return res.status(400).json({ error: 'Choose at least one participant.' })
-  }
-
-  let split = 'equal'
-  if (receipt.split === 'percent') {
-    split = 'percent'
-  }
-
-  let sum = 0
-  let percentSum = 0
-
-  for (const share of shares) {
-    if (!share) {
-      return res
-        .status(400)
-        .json({ error: 'Enter valid share amounts in cents.' })
-    }
-
-    let participantFound = false
-    for (const person of event.participants) {
-      if (person.id === share.participantId) {
-        participantFound = true
-        break
+    if (isSavedEvent) {
+      event = await Event.findOne({
+        _id: eventId,
+        organizer: req.user._id,
+      })
+    } else {
+      for (const item of eventDetails) {
+        if (item.id === eventId) {
+          event = item
+          break
+        }
       }
     }
 
-    if (!participantFound) {
-      return res
-        .status(400)
-        .json({ error: 'Choose a participant from this event.' })
+    if (!event) {
+      return res.status(404).json({ error: 'Event not found.' })
     }
 
-    const amountCents = share.amountCents
-    if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
-      return res
-        .status(400)
-        .json({ error: 'Enter valid share amounts in cents.' })
+    if (isSavedEvent && event.status === 'closed') {
+      return res.status(409).json({ error: 'This event is closed.' })
     }
 
-    sum = sum + amountCents
+    const receipt = req.body
+    if (!receipt) {
+      return res.status(400).json({ error: 'Enter a positive total in cents.' })
+    }
 
-    if (split === 'percent') {
-      const percent = share.percent
-      if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+    const totalCents = receipt.totalCents
+    if (!Number.isSafeInteger(totalCents) || totalCents <= 0) {
+      return res.status(400).json({ error: 'Enter a positive total in cents.' })
+    }
+
+    let payerFound = false
+    for (const person of event.participants) {
+      if (person.id === receipt.payerId) {
+        payerFound = true
+      }
+    }
+
+    if (!payerFound) {
+      return res.status(400).json({ error: 'Choose a participant who paid.' })
+    }
+
+    const shares = receipt.shares
+    if (!Array.isArray(shares) || shares.length === 0) {
+      return res.status(400).json({ error: 'Choose at least one participant.' })
+    }
+
+    let split = 'equal'
+    if (receipt.split === 'percent') {
+      split = 'percent'
+    }
+
+    let sum = 0
+    let percentSum = 0
+
+    for (const share of shares) {
+      if (!share) {
         return res
           .status(400)
-          .json({ error: 'Enter a percentage from 0 to 100.' })
+          .json({ error: 'Enter valid share amounts in cents.' })
       }
 
-      percentSum = percentSum + percent
+      let participantFound = false
+      for (const person of event.participants) {
+        if (person.id === share.participantId) {
+          participantFound = true
+          break
+        }
+      }
+
+      if (!participantFound) {
+        return res
+          .status(400)
+          .json({ error: 'Choose a participant from this event.' })
+      }
+
+      const amountCents = share.amountCents
+      if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
+        return res
+          .status(400)
+          .json({ error: 'Enter valid share amounts in cents.' })
+      }
+
+      sum = sum + amountCents
+
+      if (split === 'percent') {
+        const percent = share.percent
+        if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+          return res
+            .status(400)
+            .json({ error: 'Enter a percentage from 0 to 100.' })
+        }
+
+        percentSum = percentSum + percent
+      }
     }
-  }
 
-  if (split === 'percent') {
-    if (percentSum < 99.999999 || percentSum > 100.000001) {
-      return res.status(400).json({ error: 'Percentages must add up to 100.' })
+    if (split === 'percent') {
+      if (percentSum < 99.999999 || percentSum > 100.000001) {
+        return res
+          .status(400)
+          .json({ error: 'Percentages must add up to 100.' })
+      }
     }
-  }
 
-  if (sum !== totalCents) {
-    return res.status(400).json({ error: 'Shares must add up to the total.' })
-  }
+    if (sum !== totalCents) {
+      return res.status(400).json({ error: 'Shares must add up to the total.' })
+    }
 
-  const mockReceipt = lisbon.receipts[0]
-  let photoUrl = mockReceipt.photoUrl
-  if (receipt.photoUrl !== undefined) {
-    photoUrl = receipt.photoUrl
-  }
+    if (isSavedEvent) {
+      if (receipt.split !== 'equal' || receipt.photoUrl) {
+        return res.status(400).json({
+          error: 'Only manually entered equal splits can be saved right now.',
+        })
+      }
 
-  res.status(201).json({
-    ...mockReceipt,
-    id: randomUUID(),
-    eventId: eventId,
-    merchant: receipt.merchant,
-    date: receipt.date,
-    totalCents: totalCents,
-    payerId: receipt.payerId,
-    split: split,
-    photoUrl: photoUrl,
-    shares: shares,
-  })
-})
+      const baseShare = Math.floor(totalCents / shares.length)
+      for (const share of shares) {
+        if (
+          share.amountCents !== baseShare &&
+          share.amountCents !== baseShare + 1
+        ) {
+          return res
+            .status(400)
+            .json({ error: 'Shares must be split equally.' })
+        }
+      }
 
-// the organizer renames someone in the event (#129). Like the payment routes,
-// it replies with the new state and saves nothing
+      try {
+        const saved = await saveEqualSplitReceipt(event, receipt)
+        return res.status(201).json(saved)
+      } catch (error) {
+        if (error.name === 'ValidationError') {
+          return res.status(400).json({ error: 'Enter valid receipt details.' })
+        }
+        throw error
+      }
+    }
+
+    const mockReceipt = lisbon.receipts[0]
+    let photoUrl = mockReceipt.photoUrl
+    if (receipt.photoUrl !== undefined) {
+      photoUrl = receipt.photoUrl
+    }
+
+    res.status(201).json({
+      ...mockReceipt,
+      id: randomUUID(),
+      eventId: eventId,
+      merchant: receipt.merchant,
+      date: receipt.date,
+      totalCents: totalCents,
+      payerId: receipt.payerId,
+      split: split,
+      photoUrl: photoUrl,
+      shares: shares,
+    })
+  }),
+)
+
+// the organizer renames someone in an event saved in MongoDB, and the new
+// name is saved (#196). Mock ids skip to the next route below
+router.post(
+  '/:eventId/participants/:participantId/rename',
+  (req, res, next) =>
+    isDatabaseId(req.params.eventId) ? next() : next('route'),
+  requireAuth,
+  async (req, res) => {
+    const event = await Event.findById(req.params.eventId)
+    // someone outside the event can't tell that it exists
+    if (!event || !isMember(event, req.user._id)) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+    if (!event.organizer.equals(req.user._id)) {
+      return res
+        .status(403)
+        .json({ error: 'Only the organizer can rename people.' })
+    }
+    // .id() finds a person in this event only, so another event's people are safe
+    const participant = isDatabaseId(req.params.participantId)
+      ? event.participants.id(req.params.participantId)
+      : null
+    if (!participant) {
+      return res.status(404).json({ error: 'Participant not found.' })
+    }
+    const { name, error } = checkName(req.body)
+    if (error) {
+      return res.status(400).json({ error })
+    }
+    participant.name = name
+    await event.save()
+    res.json(participant)
+  },
+)
+
+// the organizer renames someone in a mock event (#129). Like the payment
+// routes, it replies with the new state and saves nothing
 router.post('/:eventId/participants/:participantId/rename', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
   if (!event) {
@@ -323,12 +764,11 @@ router.post('/:eventId/participants/:participantId/rename', (req, res) => {
   if (!participant) {
     return res.status(404).json({ error: 'Participant not found.' })
   }
-  // req.body is undefined when the request has no JSON body
-  const name = req.body?.name
-  if (typeof name !== 'string' || !name.trim()) {
-    return res.status(400).json({ error: 'Enter a name.' })
+  const { name, error } = checkName(req.body)
+  if (error) {
+    return res.status(400).json({ error })
   }
-  res.json({ ...participant, name: name.trim() })
+  res.json({ ...participant, name })
 })
 
 router.post('/:eventId/receipts/photo', (req, res, next) => {

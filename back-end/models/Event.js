@@ -26,14 +26,21 @@ const EventSchema = new mongoose.Schema({
 // finding an event by a guest's return token should not scan every event.
 // Not unique: events without guests would clash, and tokens are random enough
 EventSchema.index({ 'participants.returnToken': 1 })
+EventSchema.index({ 'participants.returnTokenAliases': 1 })
 
 // the event and the guest a return link belongs to, or null if no one has it
 EventSchema.statics.findByReturnToken = async function (token) {
   if (typeof token !== 'string' || token === '') return null
-  const event = await this.findOne({ 'participants.returnToken': token })
+  const event = await this.findOne({
+    $or: [
+      { 'participants.returnToken': token },
+      { 'participants.returnTokenAliases': token },
+    ],
+  })
   if (!event) return null
   const participant = event.participants.find(
-    person => person.returnToken === token,
+    person =>
+      person.returnToken === token || person.returnTokenAliases.includes(token),
   )
   return { event, participant }
 }

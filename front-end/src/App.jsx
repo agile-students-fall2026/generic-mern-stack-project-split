@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { Routes, Route } from 'react-router-dom'
 import EventClosureContext from './EventClosureContext.js'
-import CreatedEventsContext from './CreatedEventsContext.js'
 import JoinedEventsContext from './JoinedEventsContext.js'
 import SignIn from './pages/SignIn.jsx'
 import Register from './pages/Register.jsx'
@@ -19,17 +18,8 @@ import NotFound from './pages/NotFound.jsx'
 
 function App() {
   const [closedEvents, setClosedEvents] = useState({})
-  const [createdEvents, setCreatedEvents] = useState([])
   const [joinedAs, setJoinedAs] = useState({})
   const [savedReceipts, setSavedReceipts] = useState([])
-
-  // the mock create reply always has the same id, so replace instead of duplicating
-  function addEvent(event) {
-    setCreatedEvents(events => [
-      event,
-      ...events.filter(existing => existing.id !== event.id),
-    ])
-  }
 
   // participant is the join reply: remember its id for its event
   function addJoin(participant) {
@@ -63,36 +53,34 @@ function App() {
 
   return (
     <EventClosureContext value={{ closedEvents, closeEvent }}>
-      <CreatedEventsContext value={{ createdEvents, addEvent }}>
-        <JoinedEventsContext value={{ joinedAs, addJoin }}>
-          <Routes>
-            <Route path="/" element={<MyEvents />} />
-            <Route path="/sign-in" element={<SignIn />} />
-            <Route path="/register" element={<Register />} />
-            <Route path="/events/new" element={<CreateEvent />} />
-            <Route path="/join/:inviteCode" element={<JoinEvent />} />
-            <Route path="/r/:returnToken" element={<ReturnLink />} />
-            <Route path="/events/:eventId" element={<EventReceipts />} />
-            <Route
-              path="/events/:eventId/receipts/new"
-              element={
-                <AddReceipt
-                  savedReceipts={savedReceipts}
-                  addReceipt={addReceipt}
-                />
-              }
-            />
-            <Route
-              path="/events/:eventId/receipts/:receiptId"
-              element={<ReceiptDetails />}
-            />
-            <Route path="/events/:eventId/balances" element={<Balances />} />
-            <Route path="/events/:eventId/settle-up" element={<SettleUp />} />
-            <Route path="/events/:eventId/people" element={<People />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
-        </JoinedEventsContext>
-      </CreatedEventsContext>
+      <JoinedEventsContext value={{ joinedAs, addJoin }}>
+        <Routes>
+          <Route path="/" element={<MyEvents />} />
+          <Route path="/sign-in" element={<SignIn />} />
+          <Route path="/register" element={<Register />} />
+          <Route path="/events/new" element={<CreateEvent />} />
+          <Route path="/join/:inviteCode" element={<JoinEvent />} />
+          <Route path="/r/:returnToken" element={<ReturnLink />} />
+          <Route path="/events/:eventId" element={<EventReceipts />} />
+          <Route
+            path="/events/:eventId/receipts/new"
+            element={
+              <AddReceipt
+                savedReceipts={savedReceipts}
+                addReceipt={addReceipt}
+              />
+            }
+          />
+          <Route
+            path="/events/:eventId/receipts/:receiptId"
+            element={<ReceiptDetails />}
+          />
+          <Route path="/events/:eventId/balances" element={<Balances />} />
+          <Route path="/events/:eventId/settle-up" element={<SettleUp />} />
+          <Route path="/events/:eventId/people" element={<People />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </JoinedEventsContext>
     </EventClosureContext>
   )
 }
