@@ -120,6 +120,55 @@ describe('GET /api/events', () => {
     const res = await getEvents()
     expect(res.body.map(event => event.name)).to.not.include("Kim's trip")
   })
+
+  describe('past events', () => {
+    before(async () => {
+      await Event.create([
+        { name: 'Lisbon trip', organizer: user._id, inviteCode: 'lis-TEST' },
+        {
+          name: 'Hudson Valley cabin',
+          organizer: user._id,
+          inviteCode: 'hud-TEST',
+          status: 'closed',
+          closedAt: new Date('2026-09-22T12:00:00.000Z'),
+        },
+        {
+          name: 'Boston weekend',
+          organizer: user._id,
+          inviteCode: 'bos-TEST',
+          status: 'closed',
+          closedAt: new Date('2026-10-01T12:00:00.000Z'),
+        },
+        {
+          name: "Kim's cabin",
+          organizer: other._id,
+          inviteCode: 'kmc-TEST',
+          status: 'closed',
+          closedAt: new Date('2026-09-25T12:00:00.000Z'),
+        },
+      ])
+    })
+
+    it('lists closed events with their closing time, newest first', async () => {
+      const res = await getEvents()
+      const past = res.body.filter(event => event.status === 'closed')
+      expect(past.map(event => [event.name, event.closedAt])).to.deep.equal([
+        ['Boston weekend', '2026-10-01T12:00:00.000Z'],
+        ['Hudson Valley cabin', '2026-09-22T12:00:00.000Z'],
+      ])
+    })
+
+    it('still lists the active events', async () => {
+      const res = await getEvents()
+      const active = res.body.find(event => event.name === 'Lisbon trip')
+      expect(active).to.include({ status: 'active', closedAt: null })
+    })
+
+    it("leaves out another organizer's closed events", async () => {
+      const res = await getEvents()
+      expect(res.body.map(event => event.name)).to.not.include("Kim's cabin")
+    })
+  })
 })
 
 function makeReceipt() {
