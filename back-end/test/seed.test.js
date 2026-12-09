@@ -29,6 +29,34 @@ describe('seedDemo', () => {
     ])
   })
 
+  it('adds the people to each demo event once', async () => {
+    await seedDemo('demo password')
+    const alex = await User.findOne({ email: 'alex@example.com' })
+    const before = await Event.findOne({
+      organizer: alex._id,
+      name: 'Lisbon trip',
+    })
+    await seedDemo('demo password')
+    const after = await Event.findOne({
+      organizer: alex._id,
+      name: 'Lisbon trip',
+    })
+
+    expect(after.participants.map(person => person.name)).to.deep.equal([
+      'Alex',
+      'Maya',
+      'Sam',
+      'Jordan',
+      'Sam K.',
+    ])
+    expect(after.participants[0].role).to.equal('organizer')
+    expect(after.participants[0].user.equals(alex._id)).to.equal(true)
+    // running the seed again keeps everyone's return link working
+    expect(after.participants[1].returnToken).to.equal(
+      before.participants[1].returnToken,
+    )
+  })
+
   it('leaves an existing account with that email unchanged', async () => {
     await User.create({
       email: 'alex@example.com',

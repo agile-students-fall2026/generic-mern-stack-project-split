@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import EventClosureContext from '../EventClosureContext.js'
 import { backend } from '../api.js'
 import Layout from '../components/Layout.jsx'
@@ -105,6 +105,12 @@ function mergeParticipants(event, sourceId, targetId) {
   }
 }
 
+// events saved in MongoDB have 24-character ids; the mock events have ids
+// like evt_lisbon until every screen moves to the database
+function isDatabaseId(eventId) {
+  return /^[0-9a-f]{24}$/i.test(eventId)
+}
+
 function People() {
   const { eventId } = useParams()
   // Reset page state if navigation changes the event without unmounting the route.
@@ -112,6 +118,7 @@ function People() {
 }
 
 function PeopleEvent({ eventId }) {
+  const navigate = useNavigate()
   // Event data comes from the Express back-end.
   const [event, setEvent] = useState(null)
   const { closedEvents } = useContext(EventClosureContext)
@@ -139,6 +146,39 @@ function PeopleEvent({ eventId }) {
   // load the event when the page opens
   useEffect(() => {
     let cancelled = false
+
+    // a saved event: its people come from MongoDB, for its members only (#195)
+    if (isDatabaseId(eventId)) {
+      const token = localStorage.getItem('splitToken')
+      const headers = token ? { Authorization: 'JWT ' + token } : {}
+      backend
+        .get(`/api/events/${encodeURIComponent(eventId)}/participants`, {
+          headers,
+        })
+        .then(response => {
+          if (cancelled) return
+          // receipts and payments are not saved yet (#201), so start empty
+          setEvent({
+            ...response.data,
+            receipts: [],
+            balances: [],
+            settlement: { all: [], fewest: [] },
+          })
+        })
+        .catch(error => {
+          if (cancelled) return
+          if (error.response?.status === 401) {
+            localStorage.removeItem('splitToken')
+            navigate('/sign-in', { replace: true })
+            return
+          }
+          setError('Could not load this event.')
+        })
+      return () => {
+        cancelled = true
+      }
+    }
+
     backend
       .get(`/api/events/${encodeURIComponent(eventId)}`)
       .then(response => {
@@ -151,7 +191,7 @@ function PeopleEvent({ eventId }) {
     return () => {
       cancelled = true
     }
-  }, [eventId])
+  }, [eventId, navigate])
 
   function openRename() {
     setNewName(selected.name)

@@ -27,6 +27,22 @@ export async function seedDemo(password) {
       },
       { upsert: true, runValidators: true },
     )
+
+    // the same people as the mock data (#195). Only added while the event has
+    // none, so running the seed again keeps everyone's return token
+    const saved = await Event.findOne({
+      organizer: alex._id,
+      inviteCode: event.inviteCode,
+    })
+    if (saved.participants.length === 0) {
+      saved.participants = event.participants.map(person => ({
+        name: person.name,
+        user: person.role === 'organizer' ? alex._id : null,
+        role: person.role,
+        joinedAt: person.joinedAt,
+      }))
+      await saved.save()
+    }
   }
 }
 
@@ -36,7 +52,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     await connectDatabase()
     await seedDemo(process.env.SEED_PASSWORD || 'split-demo')
-    console.log('Seeded the demo organizer alex@example.com and 2 events')
+    console.log(
+      'Seeded the demo organizer alex@example.com and 2 events with their people',
+    )
   } catch (error) {
     console.error(`Could not seed the database: ${error.message}`)
     process.exitCode = 1
