@@ -27,20 +27,23 @@ export function authHeaders() {
   return token ? { Authorization: 'JWT ' + token } : {}
 }
 
-// a saved event with its people (#195) and its receipts (#201). Balances and
-// settling up are not worked out from saved receipts yet, so they start empty
+// a saved event with its people (#195), its receipts (#201) and its standard
+// Settle up plan (#205). Balances and the fewest transfers plan are not worked
+// out from saved receipts yet, so they start empty
 export async function loadSavedEvent(eventId) {
   const path = `/api/events/${encodeURIComponent(eventId)}`
   const headers = authHeaders()
-  const [eventResponse, receiptsResponse] = await Promise.all([
-    backend.get(path + '/participants', { headers }),
-    backend.get(path + '/receipts', { headers }),
-  ])
+  const [eventResponse, receiptsResponse, settlementResponse] =
+    await Promise.all([
+      backend.get(path + '/participants', { headers }),
+      backend.get(path + '/receipts', { headers }),
+      backend.get(path + '/settlement', { headers }),
+    ])
   return {
     ...eventResponse.data,
     receipts: receiptsResponse.data,
     balances: [],
-    settlement: { all: [], fewest: [] },
+    settlement: { all: settlementResponse.data.all, fewest: [] },
   }
 }
 

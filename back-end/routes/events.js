@@ -6,6 +6,7 @@ import mongoose from 'mongoose'
 import requireAuth from '../middleware/require-auth.js'
 import Event from '../models/Event.js'
 import Receipt from '../models/Receipt.js'
+import { getEventSettlement } from '../services/settlement.js'
 import newEvent from '../mock/create-event.json' with { type: 'json' }
 
 import events from '../mock/events.json' with { type: 'json' }
@@ -131,6 +132,21 @@ router.get('/:eventId/receipts', requireAuth, async (req, res) => {
     _id: 1,
   })
   res.json(receipts)
+})
+
+// the standard Settle up plan for an event saved in MongoDB, worked out from
+// its saved receipts (#205). Like the other saved event routes, only someone
+// in the event gets it
+router.get('/:eventId/settlement', requireAuth, async (req, res) => {
+  const notFound = { error: 'Event not found.' }
+  if (!isDatabaseId(req.params.eventId)) {
+    return res.status(404).json(notFound)
+  }
+  const event = await Event.findById(req.params.eventId)
+  if (!event || !isMember(event, req.user._id)) {
+    return res.status(404).json(notFound)
+  }
+  res.json(await getEventSettlement(event))
 })
 
 // Mock response only: eligibility is checked by the front-end for this sprint.
