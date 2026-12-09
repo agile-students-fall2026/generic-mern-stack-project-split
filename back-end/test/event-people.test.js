@@ -60,6 +60,8 @@ describe('GET /api/events/:eventId/participants', () => {
     expect(res.body.id).to.equal(lisbon.id)
     expect(res.body.name).to.equal('Lisbon trip')
     expect(res.body.status).to.equal('active')
+    expect(res.body.viewerIsOrganizer).to.equal(true)
+    expect(res.body.viewerParticipantId).to.equal(lisbon.participants[0].id)
     expect(res.body.participants.map(person => person.name)).to.deep.equal([
       'Alex',
       'Maya',
@@ -94,6 +96,8 @@ describe('GET /api/events/:eventId/participants', () => {
 
     expect(res).to.have.status(200)
     expect(res.body.participants).to.have.lengthOf(3)
+    expect(res.body.viewerIsOrganizer).to.equal(false)
+    expect(res.body.viewerParticipantId).to.equal(lisbon.participants[1].id)
   })
 
   it("only lists this event's people", async () => {

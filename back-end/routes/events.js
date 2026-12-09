@@ -6,9 +6,11 @@ import multer from 'multer'
 import mongoose from 'mongoose'
 import requireAuth from '../middleware/require-auth.js'
 import Event from '../models/Event.js'
+import { mergeParticipants } from '../services/merge-participants.js'
 import Receipt from '../models/Receipt.js'
 import SettlementPayment from '../models/SettlementPayment.js'
 import { getEventSettlement } from '../services/settlement.js'
+import { saveEqualSplitReceipt } from '../services/saveEqualSplitReceipt.js'
 
 import lisbon from '../mock/events/evt_lisbon.json' with { type: 'json' }
 import cabin from '../mock/events/evt_cabin.json' with { type: 'json' }
@@ -160,6 +162,26 @@ function isDatabaseId(id) {
   return mongoose.isObjectIdOrHexString(id)
 }
 
+// A receipt write and a close request for the same event must not overlap.
+const eventWrites = new Map()
+function serializeEventWrite(handler) {
+  return async (req, res) => {
+    const { eventId } = req.params
+    if (!isDatabaseId(eventId)) return handler(req, res)
+
+    const key = eventId.toLowerCase()
+    const previous = eventWrites.get(key) ?? Promise.resolve()
+    const result = previous.then(() => handler(req, res))
+    const finished = result.catch(() => {})
+    eventWrites.set(key, finished)
+    try {
+      return await result
+    } finally {
+      if (eventWrites.get(key) === finished) eventWrites.delete(key)
+    }
+  }
+}
+
 // the organizer, or a participant linked to the user's account
 function isMember(event, userId) {
   return (
@@ -194,7 +216,14 @@ router.get('/:eventId/participants', requireAuth, async (req, res) => {
     return res.status(404).json(notFound)
   }
   // participant JSON leaves out each guest's return token
-  res.json({ ...event.toJSON(), participants: event.participants })
+  res.json({
+    ...event.toJSON(),
+    participants: event.participants,
+    viewerIsOrganizer: event.organizer.equals(req.user._id),
+    viewerParticipantId:
+      event.participants.find(person => person.user?.equals(req.user._id))
+        ?.id ?? null,
+  })
 })
 
 // the receipt list for an event saved in MongoDB (#201). Like the People
@@ -232,7 +261,43 @@ router.get('/:eventId/settlement', requireAuth, async (req, res) => {
   res.json(await getEventSettlement(event))
 })
 
-// Mock response only: eligibility is checked by the front-end for this sprint.
+// Saved events use the standard settlement plan shown when an event is closed.
+router.post(
+  '/:eventId/close',
+  (req, res, next) =>
+    isDatabaseId(req.params.eventId) ? next() : next('route'),
+  requireAuth,
+  serializeEventWrite(async (req, res) => {
+    const event = await Event.findById(req.params.eventId)
+    if (!event || !isMember(event, req.user._id)) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+    if (!event.organizer.equals(req.user._id)) {
+      return res
+        .status(403)
+        .json({ error: 'Only the organizer can close this event.' })
+    }
+    if (event.status === 'closed') return res.json(event)
+
+    const { all } = await getEventSettlement(event)
+    if (all.some(transfer => transfer.status !== 'confirmed')) {
+      return res.status(409).json({
+        error: 'All payments must be confirmed before closing this event.',
+      })
+    }
+
+    const closed = await Event.findOneAndUpdate(
+      { _id: event._id, status: 'active' },
+      { $set: { status: 'closed', closedAt: new Date() } },
+      { returnDocument: 'after' },
+    )
+    const saved = closed ?? (await Event.findById(event._id))
+    if (!saved) return res.status(404).json({ error: 'Event not found.' })
+    res.json(saved)
+  }),
+)
+
+// Mock events still rely on the front end to check eligibility.
 // Return a closed copy without changing the shared event or settlement data.
 router.post('/:eventId/close', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
@@ -246,6 +311,47 @@ router.post('/:eventId/close', (req, res) => {
     closedAt: event.closedAt ?? new Date().toISOString(),
   })
 })
+
+// Database events use persistent merges; legacy demo ids keep their mock route.
+router.post(
+  '/:eventId/participants/merge',
+  (req, res, next) => {
+    if (!mongoose.isObjectIdOrHexString(req.params.eventId))
+      return next('route')
+    requireAuth(req, res, next)
+  },
+  async (req, res, next) => {
+    const { sourceId, targetId } = req.body ?? {}
+    if (
+      typeof sourceId !== 'string' ||
+      typeof targetId !== 'string' ||
+      !mongoose.isObjectIdOrHexString(sourceId) ||
+      !mongoose.isObjectIdOrHexString(targetId)
+    ) {
+      return res
+        .status(400)
+        .json({ error: 'Provide valid sourceId and targetId.' })
+    }
+    try {
+      const result = await mergeParticipants(
+        req.params.eventId,
+        req.user._id,
+        sourceId,
+        targetId,
+      )
+      res.json(result)
+    } catch (error) {
+      if (error.status)
+        return res.status(error.status).json({ error: error.message })
+      if (error.name === 'ValidationError' || error instanceof RangeError) {
+        return res
+          .status(409)
+          .json({ error: 'The stored amounts cannot be merged consistently.' })
+      }
+      next(error)
+    }
+  },
+)
 
 router.post('/:eventId/participants/merge', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
@@ -315,10 +421,13 @@ router.post(
   (req, res, next) =>
     isDatabaseId(req.params.eventId) ? next() : next('route'),
   requireAuth,
-  async (req, res) => {
+  serializeEventWrite(async (req, res) => {
     const event = await Event.findById(req.params.eventId)
     if (!event || !isMember(event, req.user._id)) {
       return res.status(404).json({ error: 'Event not found.' })
+    }
+    if (event.status === 'closed') {
+      return res.status(409).json({ error: 'This event is closed.' })
     }
 
     // the payment must be in the plan the person is looking at
@@ -361,7 +470,7 @@ router.post(
         .json({ error: 'Only a payment marked as paid can be confirmed.' })
     }
     res.json({ ...transfer, status: payment.status })
-  },
+  }),
 )
 
 // the mock version of confirming a payment (#138): replies with the new state
@@ -390,126 +499,181 @@ router.post('/:eventId/payments/confirm', (req, res) => {
   res.json({ ...transfer, status: 'confirmed' })
 })
 
-router.post('/:eventId/receipts', (req, res) => {
-  const eventId = req.params.eventId
-  let event = null
-
-  for (const item of eventDetails) {
-    if (item.id === eventId) {
-      event = item
-      break
-    }
+function requireAuthForSavedReceipt(req, res, next) {
+  if (mongoose.isObjectIdOrHexString(req.params.eventId)) {
+    return requireAuth(req, res, next)
   }
+  next()
+}
 
-  if (!event) {
-    return res.status(404).json({ error: 'Event not found.' })
-  }
+router.post(
+  '/:eventId/receipts',
+  requireAuthForSavedReceipt,
+  serializeEventWrite(async (req, res) => {
+    const eventId = req.params.eventId
+    const isSavedEvent = mongoose.isObjectIdOrHexString(eventId)
+    let event = null
 
-  const receipt = req.body
-  if (!receipt) {
-    return res.status(400).json({ error: 'Enter a positive total in cents.' })
-  }
-
-  const totalCents = receipt.totalCents
-  if (!Number.isSafeInteger(totalCents) || totalCents <= 0) {
-    return res.status(400).json({ error: 'Enter a positive total in cents.' })
-  }
-
-  let payerFound = false
-  for (const person of event.participants) {
-    if (person.id === receipt.payerId) {
-      payerFound = true
-    }
-  }
-
-  if (!payerFound) {
-    return res.status(400).json({ error: 'Choose a participant who paid.' })
-  }
-
-  const shares = receipt.shares
-  if (!Array.isArray(shares) || shares.length === 0) {
-    return res.status(400).json({ error: 'Choose at least one participant.' })
-  }
-
-  let split = 'equal'
-  if (receipt.split === 'percent') {
-    split = 'percent'
-  }
-
-  let sum = 0
-  let percentSum = 0
-
-  for (const share of shares) {
-    if (!share) {
-      return res
-        .status(400)
-        .json({ error: 'Enter valid share amounts in cents.' })
-    }
-
-    let participantFound = false
-    for (const person of event.participants) {
-      if (person.id === share.participantId) {
-        participantFound = true
-        break
+    if (isSavedEvent) {
+      event = await Event.findOne({
+        _id: eventId,
+        organizer: req.user._id,
+      })
+    } else {
+      for (const item of eventDetails) {
+        if (item.id === eventId) {
+          event = item
+          break
+        }
       }
     }
 
-    if (!participantFound) {
-      return res
-        .status(400)
-        .json({ error: 'Choose a participant from this event.' })
+    if (!event) {
+      return res.status(404).json({ error: 'Event not found.' })
     }
 
-    const amountCents = share.amountCents
-    if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
-      return res
-        .status(400)
-        .json({ error: 'Enter valid share amounts in cents.' })
+    if (isSavedEvent && event.status === 'closed') {
+      return res.status(409).json({ error: 'This event is closed.' })
     }
 
-    sum = sum + amountCents
+    const receipt = req.body
+    if (!receipt) {
+      return res.status(400).json({ error: 'Enter a positive total in cents.' })
+    }
 
-    if (split === 'percent') {
-      const percent = share.percent
-      if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+    const totalCents = receipt.totalCents
+    if (!Number.isSafeInteger(totalCents) || totalCents <= 0) {
+      return res.status(400).json({ error: 'Enter a positive total in cents.' })
+    }
+
+    let payerFound = false
+    for (const person of event.participants) {
+      if (person.id === receipt.payerId) {
+        payerFound = true
+      }
+    }
+
+    if (!payerFound) {
+      return res.status(400).json({ error: 'Choose a participant who paid.' })
+    }
+
+    const shares = receipt.shares
+    if (!Array.isArray(shares) || shares.length === 0) {
+      return res.status(400).json({ error: 'Choose at least one participant.' })
+    }
+
+    let split = 'equal'
+    if (receipt.split === 'percent') {
+      split = 'percent'
+    }
+
+    let sum = 0
+    let percentSum = 0
+
+    for (const share of shares) {
+      if (!share) {
         return res
           .status(400)
-          .json({ error: 'Enter a percentage from 0 to 100.' })
+          .json({ error: 'Enter valid share amounts in cents.' })
       }
 
-      percentSum = percentSum + percent
+      let participantFound = false
+      for (const person of event.participants) {
+        if (person.id === share.participantId) {
+          participantFound = true
+          break
+        }
+      }
+
+      if (!participantFound) {
+        return res
+          .status(400)
+          .json({ error: 'Choose a participant from this event.' })
+      }
+
+      const amountCents = share.amountCents
+      if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
+        return res
+          .status(400)
+          .json({ error: 'Enter valid share amounts in cents.' })
+      }
+
+      sum = sum + amountCents
+
+      if (split === 'percent') {
+        const percent = share.percent
+        if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+          return res
+            .status(400)
+            .json({ error: 'Enter a percentage from 0 to 100.' })
+        }
+
+        percentSum = percentSum + percent
+      }
     }
-  }
 
-  if (split === 'percent') {
-    if (percentSum < 99.999999 || percentSum > 100.000001) {
-      return res.status(400).json({ error: 'Percentages must add up to 100.' })
+    if (split === 'percent') {
+      if (percentSum < 99.999999 || percentSum > 100.000001) {
+        return res
+          .status(400)
+          .json({ error: 'Percentages must add up to 100.' })
+      }
     }
-  }
 
-  if (sum !== totalCents) {
-    return res.status(400).json({ error: 'Shares must add up to the total.' })
-  }
+    if (sum !== totalCents) {
+      return res.status(400).json({ error: 'Shares must add up to the total.' })
+    }
 
-  const mockReceipt = lisbon.receipts[0]
-  let photoUrl = mockReceipt.photoUrl
-  if (receipt.photoUrl !== undefined) {
-    photoUrl = receipt.photoUrl
-  }
+    if (isSavedEvent) {
+      if (receipt.split !== 'equal' || receipt.photoUrl) {
+        return res.status(400).json({
+          error: 'Only manually entered equal splits can be saved right now.',
+        })
+      }
 
-  res.status(201).json({
-    ...mockReceipt,
-    id: randomUUID(),
-    eventId: eventId,
-    merchant: receipt.merchant,
-    date: receipt.date,
-    totalCents: totalCents,
-    payerId: receipt.payerId,
-    split: split,
-    photoUrl: photoUrl,
-    shares: shares,
-  })
-})
+      const baseShare = Math.floor(totalCents / shares.length)
+      for (const share of shares) {
+        if (
+          share.amountCents !== baseShare &&
+          share.amountCents !== baseShare + 1
+        ) {
+          return res
+            .status(400)
+            .json({ error: 'Shares must be split equally.' })
+        }
+      }
+
+      try {
+        const saved = await saveEqualSplitReceipt(event, receipt)
+        return res.status(201).json(saved)
+      } catch (error) {
+        if (error.name === 'ValidationError') {
+          return res.status(400).json({ error: 'Enter valid receipt details.' })
+        }
+        throw error
+      }
+    }
+
+    const mockReceipt = lisbon.receipts[0]
+    let photoUrl = mockReceipt.photoUrl
+    if (receipt.photoUrl !== undefined) {
+      photoUrl = receipt.photoUrl
+    }
+
+    res.status(201).json({
+      ...mockReceipt,
+      id: randomUUID(),
+      eventId: eventId,
+      merchant: receipt.merchant,
+      date: receipt.date,
+      totalCents: totalCents,
+      payerId: receipt.payerId,
+      split: split,
+      photoUrl: photoUrl,
+      shares: shares,
+    })
+  }),
+)
 
 // the organizer renames someone in an event saved in MongoDB, and the new
 // name is saved (#196). Mock ids skip to the next route below
