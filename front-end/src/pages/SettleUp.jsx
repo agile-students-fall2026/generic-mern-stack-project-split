@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import EventClosureContext from '../EventClosureContext.js'
 import Sheet from '../components/Sheet.jsx'
 import InviteSheet from '../components/InviteSheet.jsx'
-import { backend } from '../api.js'
+import { backend, isDatabaseId, loadSavedEvent } from '../api.js'
 import JoinedEventsContext from '../JoinedEventsContext.js'
 import Layout from '../components/Layout.jsx'
 import BottomNav from '../components/BottomNav.jsx'
@@ -52,25 +52,35 @@ function SettleUpEvent({ eventId }) {
   // load the event and the signed in user when the page opens
   useEffect(() => {
     let cancelled = false
-    Promise.all([
-      backend.get(`/api/events/${encodeURIComponent(eventId)}`),
-      backend.get('/api/user'),
-    ])
-      .then(([eventResponse, userResponse]) => {
+    // a saved event's plan is worked out from its saved receipts (#205)
+    const loadEvent = isDatabaseId(eventId)
+      ? loadSavedEvent(eventId)
+      : backend
+          .get(`/api/events/${encodeURIComponent(eventId)}`)
+          .then(response => response.data)
+    Promise.all([loadEvent, backend.get('/api/user')])
+      .then(([loadedEvent, userResponse]) => {
         if (cancelled) return
-        setEvent(eventResponse.data)
+        setEvent(loadedEvent)
         setUser(userResponse.data)
-        setTransfers(eventResponse.data.settlement.all)
-        setFewestTransfers(eventResponse.data.settlement.fewest)
+        setTransfers(loadedEvent.settlement.all)
+        setFewestTransfers(loadedEvent.settlement.fewest)
       })
-      .catch(() => {
-        if (!cancelled) setError('Could not load this event.')
+      .catch(error => {
+        if (cancelled) return
+        // the sign in ran out, so sign in again
+        if (error.response?.status === 401) {
+          localStorage.removeItem('splitToken')
+          navigate('/sign-in', { replace: true })
+          return
+        }
+        setError('Could not load this event.')
       })
     return () => {
       cancelled = true
       closeRequest.current?.abort()
     }
-  }, [eventId])
+  }, [eventId, navigate])
 
   // which participant in this event is me: the guest I joined as in this
   // session, otherwise the signed in user
@@ -342,7 +352,8 @@ function SettleUpEvent({ eventId }) {
               )}
             </div>
           )}
-          {!isClosed && (
+          {/* saved events have no fewest transfers plan until #206 */}
+          {!isClosed && !isDatabaseId(eventId) && (
             <label className="mt-4 flex items-center justify-between">
               Fewest transfers
               <input
