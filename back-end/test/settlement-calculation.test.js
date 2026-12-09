@@ -2,7 +2,11 @@ import { expect } from 'chai'
 import lisbon from '../mock/events/evt_lisbon.json' with { type: 'json' }
 import cabin from '../mock/events/evt_cabin.json' with { type: 'json' }
 import { calculateBalances } from '../services/balances.js'
-import { fewestTransfers, standardTransfers } from '../services/settlement.js'
+import {
+  fewestTransfers,
+  standardTransfers,
+  withSavedStatus,
+} from '../services/settlement.js'
 
 // sort so two lists of transfers compare without caring about order
 function sorted(transfers) {
@@ -191,5 +195,48 @@ describe('Fewest transfers calculation', () => {
 
     expect(fewestTransfers(balances)).to.deep.equal([])
     expect(fewestTransfers([])).to.deep.equal([])
+  })
+})
+
+describe('Saved payment status', () => {
+  const transfers = [
+    { fromId: 'maya', toId: 'alex', amountCents: 3000, status: 'unpaid' },
+    { fromId: 'sam', toId: 'alex', amountCents: 3000, status: 'unpaid' },
+  ]
+
+  it('uses the status of the matching saved record', () => {
+    const payments = [
+      {
+        payerId: 'maya',
+        recipientId: 'alex',
+        amountCents: 3000,
+        status: 'pending',
+      },
+    ]
+
+    expect(
+      withSavedStatus(transfers, payments).map(item => item.status),
+    ).to.deep.equal(['pending', 'unpaid'])
+  })
+
+  it('ignores a record for a different amount or direction', () => {
+    const payments = [
+      {
+        payerId: 'maya',
+        recipientId: 'alex',
+        amountCents: 2500,
+        status: 'confirmed',
+      },
+      {
+        payerId: 'alex',
+        recipientId: 'sam',
+        amountCents: 3000,
+        status: 'confirmed',
+      },
+    ]
+
+    expect(
+      withSavedStatus(transfers, payments).map(item => item.status),
+    ).to.deep.equal(['unpaid', 'unpaid'])
   })
 })
