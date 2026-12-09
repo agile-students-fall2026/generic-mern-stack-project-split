@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { Router } from 'express'
 import multer from 'multer'
+import mongoose from 'mongoose'
+import requireAuth from '../middleware/require-auth.js'
+import Event from '../models/Event.js'
 import newEvent from '../mock/create-event.json' with { type: 'json' }
 
 import events from '../mock/events.json' with { type: 'json' }
@@ -69,6 +72,27 @@ router.get('/:eventId', (req, res) => {
 
 // Mock response only: eligibility is checked by the front-end for this sprint.
 // Return a closed copy without changing the shared event or settlement data.
+// the People screen for an event saved in MongoDB (#195). Only someone in the
+// event (its organizer, or a participant linked to their account) gets the
+// list; for anyone else the event does not exist, so other events stay hidden
+router.get('/:eventId/participants', requireAuth, async (req, res) => {
+  const notFound = { error: 'Event not found.' }
+  if (!mongoose.isValidObjectId(req.params.eventId)) {
+    return res.status(404).json(notFound)
+  }
+  const event = await Event.findById(req.params.eventId)
+  const userId = req.user._id
+  const isMember =
+    event &&
+    (event.organizer.equals(userId) ||
+      event.participants.some(person => person.user?.equals(userId)))
+  if (!isMember) {
+    return res.status(404).json(notFound)
+  }
+  // participant JSON leaves out each guest's return token
+  res.json({ ...event.toJSON(), participants: event.participants })
+})
+
 router.post('/:eventId/close', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
   if (!event) {
