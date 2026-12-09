@@ -201,7 +201,7 @@ To fill the database in `MONGODB_URI` with the demo organizer and events, run fr
 npm run seed
 ```
 
-It adds the organizer Alex (`alex@example.com`) with the active Lisbon trip and the closed Hudson Valley cabin from the mock data. When it creates Alex, the password is `SEED_PASSWORD` from `back-end/.env`, or `split-demo` if it is not set. If an account with that email already exists, its name and password stay as they are. Running it again updates the same events instead of adding copies. It does not add participants or receipts yet, because the database has no place for them until participants (#180) and receipts (#181) are stored.
+It adds the organizer Alex (`alex@example.com`) with the active Lisbon trip and the closed Hudson Valley cabin from the mock data. When it creates Alex, the password is `SEED_PASSWORD` from `back-end/.env`, or `split-demo` if it is not set. If an account with that email already exists, its name and password stay as they are. Running it again updates the same events instead of adding copies. It also adds each event's people from the mock data, but only while the event has nobody yet, so running it again keeps everyone's return link. It does not add receipts yet, because receipts are not stored until #181.
 
 ### Test database
 
