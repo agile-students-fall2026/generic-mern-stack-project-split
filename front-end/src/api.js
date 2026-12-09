@@ -15,4 +15,33 @@ export const backend = axios.create({
   baseURL: import.meta.env.VITE_BACKEND || 'http://localhost:3000',
 })
 
+// events saved in MongoDB have 24 character ids; the mock events have ids
+// like evt_lisbon until every screen moves to the database
+export function isDatabaseId(eventId) {
+  return /^[0-9a-f]{24}$/i.test(eventId)
+}
+
+// the sign in header the back end needs for saved events
+export function authHeaders() {
+  const token = localStorage.getItem('splitToken')
+  return token ? { Authorization: 'JWT ' + token } : {}
+}
+
+// a saved event with its people (#195) and its receipts (#201). Balances and
+// settling up are not worked out from saved receipts yet, so they start empty
+export async function loadSavedEvent(eventId) {
+  const path = `/api/events/${encodeURIComponent(eventId)}`
+  const headers = authHeaders()
+  const [eventResponse, receiptsResponse] = await Promise.all([
+    backend.get(path + '/participants', { headers }),
+    backend.get(path + '/receipts', { headers }),
+  ])
+  return {
+    ...eventResponse.data,
+    receipts: receiptsResponse.data,
+    balances: [],
+    settlement: { all: [], fewest: [] },
+  }
+}
+
 export default api
