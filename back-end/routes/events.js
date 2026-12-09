@@ -6,6 +6,7 @@ import mongoose from 'mongoose'
 import requireAuth from '../middleware/require-auth.js'
 import Event from '../models/Event.js'
 import Receipt from '../models/Receipt.js'
+import SettlementPayment from '../models/SettlementPayment.js'
 import { getEventSettlement } from '../services/settlement.js'
 import newEvent from '../mock/create-event.json' with { type: 'json' }
 
@@ -223,6 +224,66 @@ router.post('/:eventId/payments/mark-paid', (req, res) => {
 
 // the receiver confirms the money arrived (#137): a pending payment becomes
 // confirmed. Like mark paid, it replies with the new state and saves nothing
+// the person receiving a payment in an event saved in MongoDB confirms that
+// the money arrived, and the confirmation is saved (#208). Mock ids skip to
+// the next route below. Every check runs before anything is saved, so a
+// refused request leaves the stored payment as it was
+router.post(
+  '/:eventId/payments/confirm',
+  (req, res, next) =>
+    isDatabaseId(req.params.eventId) ? next() : next('route'),
+  requireAuth,
+  async (req, res) => {
+    const event = await Event.findById(req.params.eventId)
+    if (!event || !isMember(event, req.user._id)) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+
+    // the payment must be in the plan the person is looking at
+    const { fromId, toId, plan = 'all' } = req.body ?? {}
+    const settlement = await getEventSettlement(event)
+    const transfer =
+      Object.hasOwn(settlement, plan) &&
+      settlement[plan].find(
+        item => item.fromId === fromId && item.toId === toId,
+      )
+    if (!transfer) {
+      return res.status(404).json({ error: 'Payment not found.' })
+    }
+
+    // only the person the money goes to can say it arrived
+    const recipient = event.participants.id(transfer.toId)
+    if (!recipient.user?.equals(req.user._id)) {
+      return res.status(403).json({
+        error: 'Only the person receiving this payment can confirm it.',
+      })
+    }
+
+    // pending to confirmed is the only change allowed. The status is part of
+    // the search, so an unpaid or already confirmed payment is never changed,
+    // even if two confirmations arrive at once
+    const payment = await SettlementPayment.findOneAndUpdate(
+      {
+        eventId: event._id,
+        payerId: transfer.fromId,
+        recipientId: transfer.toId,
+        amountCents: transfer.amountCents,
+        status: 'pending',
+      },
+      { $set: { status: 'confirmed' } },
+      { new: true },
+    )
+    if (!payment) {
+      return res
+        .status(409)
+        .json({ error: 'Only a payment marked as paid can be confirmed.' })
+    }
+    res.json({ ...transfer, status: payment.status })
+  },
+)
+
+// the mock version of confirming a payment (#138): replies with the new state
+// and saves nothing
 router.post('/:eventId/payments/confirm', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
   if (!event) {

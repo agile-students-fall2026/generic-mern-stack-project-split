@@ -27,6 +27,19 @@ export function authHeaders() {
   return token ? { Authorization: 'JWT ' + token } : {}
 }
 
+// the account id inside the sign in token, so a saved event's screen knows
+// which person is you (#208). It only decides which buttons to show; the back
+// end checks the token itself before saving anything
+export function signedInUserId() {
+  const token = localStorage.getItem('splitToken')
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    return JSON.parse(atob(payload)).id ?? null
+  } catch {
+    return null
+  }
+}
+
 // a saved event with its people (#195), its receipts (#201) and both Settle up
 // plans (#205, #206). Balances are not shown from saved receipts yet, so they
 // start empty

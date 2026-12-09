@@ -1,4 +1,5 @@
 import Receipt from '../models/Receipt.js'
+import SettlementPayment from '../models/SettlementPayment.js'
 import { calculateBalances } from './balances.js'
 
 // The standard Settle up plan (#205). For each pair of people, add up what one
@@ -97,15 +98,34 @@ export function fewestTransfers(balances) {
   return transfers
 }
 
+// Each saved payment record (#182) gives the status of the transfer with the
+// same payer, recipient and amount. A transfer with no record is unpaid. If new
+// receipts change the amount, the old record no longer matches, so the new
+// amount starts unpaid.
+export function withSavedStatus(transfers, payments) {
+  return transfers.map(transfer => {
+    const payment = payments.find(
+      saved =>
+        saved.payerId.toString() === transfer.fromId &&
+        saved.recipientId.toString() === transfer.toId &&
+        saved.amountCents === transfer.amountCents,
+    )
+    return payment ? { ...transfer, status: payment.status } : transfer
+  })
+}
+
 // Internal service: pass an event already loaded and authorized by the route.
-// Payments are not saved yet (#207, #208), so every transfer is unpaid.
 export async function getEventSettlement(event) {
-  const receipts = await Receipt.find({ eventId: event._id })
-    .sort({ date: 1, _id: 1 })
-    .lean()
+  const [receipts, payments] = await Promise.all([
+    Receipt.find({ eventId: event._id }).sort({ date: 1, _id: 1 }).lean(),
+    SettlementPayment.find({ eventId: event._id }).lean(),
+  ])
   const participantIds = event.participants.map(person => person._id)
   return {
-    all: standardTransfers(participantIds, receipts),
-    fewest: fewestTransfers(calculateBalances(participantIds, receipts)),
+    all: withSavedStatus(standardTransfers(participantIds, receipts), payments),
+    fewest: withSavedStatus(
+      fewestTransfers(calculateBalances(participantIds, receipts)),
+      payments,
+    ),
   }
 }
