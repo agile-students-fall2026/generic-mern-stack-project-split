@@ -3,7 +3,13 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import EventClosureContext from '../EventClosureContext.js'
 import Sheet from '../components/Sheet.jsx'
 import InviteSheet from '../components/InviteSheet.jsx'
-import { backend, isDatabaseId, loadSavedEvent } from '../api.js'
+import {
+  authHeaders,
+  backend,
+  isDatabaseId,
+  loadSavedEvent,
+  signedInUserId,
+} from '../api.js'
 import JoinedEventsContext from '../JoinedEventsContext.js'
 import Layout from '../components/Layout.jsx'
 import BottomNav from '../components/BottomNav.jsx'
@@ -53,16 +59,21 @@ function SettleUpEvent({ eventId }) {
   useEffect(() => {
     let cancelled = false
     // a saved event's plans are worked out from its saved receipts (#205, #206)
-    const loadEvent = isDatabaseId(eventId)
+    const saved = isDatabaseId(eventId)
+    const loadEvent = saved
       ? loadSavedEvent(eventId)
       : backend
           .get(`/api/events/${encodeURIComponent(eventId)}`)
           .then(response => response.data)
-    Promise.all([loadEvent, backend.get('/api/user')])
-      .then(([loadedEvent, userResponse]) => {
+    // for a saved event, you are the account in the sign in token (#208)
+    const loadUser = saved
+      ? Promise.resolve({ id: signedInUserId() })
+      : backend.get('/api/user').then(response => response.data)
+    Promise.all([loadEvent, loadUser])
+      .then(([loadedEvent, loadedUser]) => {
         if (cancelled) return
         setEvent(loadedEvent)
-        setUser(userResponse.data)
+        setUser(loadedUser)
         setTransfers(loadedEvent.settlement.all)
         setFewestTransfers(loadedEvent.settlement.fewest)
       })
@@ -243,11 +254,17 @@ function SettleUpEvent({ eventId }) {
     setSavingConfirm(true)
     setConfirmError('')
     backend
-      .post(`/api/events/${encodeURIComponent(eventId)}/payments/confirm`, {
-        fromId: target.fromId,
-        toId: target.toId,
-        plan: showFewest ? 'fewest' : 'all',
-      })
+      .post(
+        `/api/events/${encodeURIComponent(eventId)}/payments/confirm`,
+        {
+          fromId: target.fromId,
+          toId: target.toId,
+          plan: showFewest ? 'fewest' : 'all',
+        },
+        // a saved event saves the confirmation, so the back end needs to
+        // know who you are (#208)
+        { headers: authHeaders() },
+      )
       .then(response => {
         setStatus(target, response.data.status)
         setAnnouncement(
@@ -260,7 +277,13 @@ function SettleUpEvent({ eventId }) {
         setConfirming(null)
       })
       .catch(error => {
-        // the server explains a 404 or 409; otherwise the request never got there
+        // the sign in ran out, so sign in again
+        if (error.response?.status === 401) {
+          localStorage.removeItem('splitToken')
+          navigate('/sign-in', { replace: true })
+          return
+        }
+        // the server explains a 403, 404 or 409; otherwise the request never got there
         setConfirmError(
           error.response?.data?.error ||
             'Could not confirm this payment. Try again.',
