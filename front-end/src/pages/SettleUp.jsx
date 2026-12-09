@@ -52,7 +52,7 @@ function SettleUpEvent({ eventId }) {
   // load the event and the signed in user when the page opens
   useEffect(() => {
     let cancelled = false
-    // a saved event's plan is worked out from its saved receipts (#205)
+    // a saved event's plans are worked out from its saved receipts (#205, #206)
     const loadEvent = isDatabaseId(eventId)
       ? loadSavedEvent(eventId)
       : backend
@@ -352,8 +352,7 @@ function SettleUpEvent({ eventId }) {
               )}
             </div>
           )}
-          {/* saved events have no fewest transfers plan until #206 */}
-          {!isClosed && !isDatabaseId(eventId) && (
+          {!isClosed && (
             <label className="mt-4 flex items-center justify-between">
               Fewest transfers
               <input

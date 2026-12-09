@@ -27,9 +27,9 @@ export function authHeaders() {
   return token ? { Authorization: 'JWT ' + token } : {}
 }
 
-// a saved event with its people (#195), its receipts (#201) and its standard
-// Settle up plan (#205). Balances and the fewest transfers plan are not worked
-// out from saved receipts yet, so they start empty
+// a saved event with its people (#195), its receipts (#201) and both Settle up
+// plans (#205, #206). Balances are not shown from saved receipts yet, so they
+// start empty
 export async function loadSavedEvent(eventId) {
   const path = `/api/events/${encodeURIComponent(eventId)}`
   const headers = authHeaders()
@@ -43,7 +43,7 @@ export async function loadSavedEvent(eventId) {
     ...eventResponse.data,
     receipts: receiptsResponse.data,
     balances: [],
-    settlement: { all: settlementResponse.data.all, fewest: [] },
+    settlement: settlementResponse.data,
   }
 }
 
