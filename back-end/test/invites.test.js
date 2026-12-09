@@ -117,12 +117,37 @@ describe('Invitations for saved events', () => {
     expect(join).to.have.status(409)
   })
 
-  it('does not report a successful join before guest saving is implemented', async () => {
+  it('rejects a guest name that is too long', async () => {
     const res = await request
       .execute(app)
       .post('/api/invites/saved-picnic-192/join')
-      .send({ name: 'Guest' })
+      .send({ name: 'x'.repeat(51) })
 
-    expect(res).to.have.status(501)
+    expect(res).to.have.status(400)
+  })
+
+  it('saves the guest and returns their saved ID and return token', async () => {
+    const res = await request
+      .execute(app)
+      .post('/api/invites/saved-picnic-192/join')
+      .send({ name: '  Maya Guest  ' })
+
+    expect(res).to.have.status(201)
+
+    expect(res.body).to.include({
+      eventId: openEvent.id,
+      name: 'Maya Guest',
+      userId: null,
+      role: 'member',
+    })
+
+    expect(res.body.returnToken).to.be.a('string').that.is.not.empty
+
+    const savedEvent = await Event.findById(openEvent.id)
+    const savedGuest = savedEvent.participants.id(res.body.id)
+
+    expect(savedEvent.participants).to.have.lengthOf(1)
+    expect(savedGuest.name).to.equal('Maya Guest')
+    expect(savedGuest.returnToken).to.equal(res.body.returnToken)
   })
 })
