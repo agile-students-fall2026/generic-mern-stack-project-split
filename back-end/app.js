@@ -18,10 +18,16 @@ const app = express()
 
 // skip runs per request, because the test sets NODE_ENV after importing this module
 app.use(morgan('dev', { skip: () => process.env.NODE_ENV === 'test' }))
-// browsers block the front-end's requests unless the server names its address
-app.use(
-  cors({ origin: process.env.FRONT_END_DOMAIN || 'http://localhost:5173' }),
-)
+// browsers block the front end's requests unless the server names its address.
+// localhost and 127.0.0.1 are the same computer but count as different
+// addresses, so both are allowed unless FRONT_END_DOMAIN says otherwise
+export function allowedOrigins(setting = process.env.FRONT_END_DOMAIN) {
+  if (setting) {
+    return setting.split(',').map(origin => origin.trim())
+  }
+  return ['http://localhost:5173', 'http://127.0.0.1:5173']
+}
+app.use(cors({ origin: allowedOrigins() }))
 app.use(express.json())
 passport.use(jwtStrategy)
 app.use(passport.initialize())

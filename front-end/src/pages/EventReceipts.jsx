@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import EventClosureContext from '../EventClosureContext.js'
-import { backend } from '../api.js'
+import { backend, isDatabaseId, loadSavedEvent } from '../api.js'
 import JoinedEventsContext from '../JoinedEventsContext.js'
 import Layout from '../components/Layout.jsx'
 import BottomNav from '../components/BottomNav.jsx'
@@ -56,20 +56,29 @@ function EventReceipts() {
   // which sheet is open: 'menu', 'link', or null (#45)
   const [sheet, setSheet] = useState(null)
 
-  // load the event and the signed in user from the back-end (#119)
+  // load the event and the signed in user from the back-end (#119). A saved
+  // event's receipts come from MongoDB, so new ones are there after a reload (#201)
   useEffect(() => {
-    Promise.all([
-      backend.get(`/api/events/${encodeURIComponent(eventId)}`),
-      backend.get('/api/user'),
-    ])
-      .then(([eventResponse, userResponse]) => {
-        setEvent(eventResponse.data)
+    const loadEvent = isDatabaseId(eventId)
+      ? loadSavedEvent(eventId)
+      : backend
+          .get(`/api/events/${encodeURIComponent(eventId)}`)
+          .then(response => response.data)
+    Promise.all([loadEvent, backend.get('/api/user')])
+      .then(([loadedEvent, userResponse]) => {
+        setEvent(loadedEvent)
         setUser(userResponse.data)
       })
-      .catch(() => {
+      .catch(error => {
+        // the sign in ran out, so sign in again
+        if (error.response?.status === 401) {
+          localStorage.removeItem('splitToken')
+          navigate('/sign-in', { replace: true })
+          return
+        }
         setError('Could not load this event.')
       })
-  }, [eventId])
+  }, [eventId, navigate])
 
   // which participant in this event is me: the guest I joined as in this
   // session, otherwise the signed in user
