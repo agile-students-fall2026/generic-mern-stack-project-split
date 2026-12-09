@@ -1,7 +1,6 @@
-import { useContext, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { backend } from '../api.js'
-import CreatedEventsContext from '../CreatedEventsContext.js'
 import Layout from '../components/Layout.jsx'
 import Button from '../components/Button.jsx'
 import SectionLabel from '../components/SectionLabel.jsx'
@@ -56,7 +55,6 @@ function renderEventList(events, emptyText) {
 
 function MyEvents() {
   const [events, setEvents] = useState([])
-  const { createdEvents } = useContext(CreatedEventsContext)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
   const navigate = useNavigate()
@@ -169,9 +167,7 @@ function MyEvents() {
         <>
           <SectionLabel>Active</SectionLabel>
           {renderEventList(
-            [...createdEvents, ...events].filter(
-              event => event.status === 'active',
-            ),
+            events.filter(event => event.status === 'active'),
             'No active events.',
           )}
           <SectionLabel>Past</SectionLabel>
