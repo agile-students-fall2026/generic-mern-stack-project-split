@@ -70,29 +70,50 @@ router.get('/:eventId', (req, res) => {
   res.status(404).json({ error: 'Event not found.' })
 })
 
-// Mock response only: eligibility is checked by the front-end for this sprint.
-// Return a closed copy without changing the shared event or settlement data.
+// a MongoDB id is 24 hex characters; mock ids look like evt_lisbon
+function isDatabaseId(id) {
+  return mongoose.isObjectIdOrHexString(id)
+}
+
+// the organizer, or a participant linked to the user's account
+function isMember(event, userId) {
+  return (
+    event.organizer.equals(userId) ||
+    event.participants.some(person => person.user?.equals(userId))
+  )
+}
+
+// the new name from a rename request, or the error to show (#196)
+function checkName(body) {
+  // req.body is undefined when the request has no JSON body
+  const name = body?.name
+  if (typeof name !== 'string' || !name.trim()) {
+    return { error: 'Enter a name.' }
+  }
+  if (name.trim().length > 50) {
+    return { error: 'Name must be at most 50 characters.' }
+  }
+  return { name: name.trim() }
+}
+
 // the People screen for an event saved in MongoDB (#195). Only someone in the
 // event (its organizer, or a participant linked to their account) gets the
 // list; for anyone else the event does not exist, so other events stay hidden
 router.get('/:eventId/participants', requireAuth, async (req, res) => {
   const notFound = { error: 'Event not found.' }
-  if (!mongoose.isValidObjectId(req.params.eventId)) {
+  if (!isDatabaseId(req.params.eventId)) {
     return res.status(404).json(notFound)
   }
   const event = await Event.findById(req.params.eventId)
-  const userId = req.user._id
-  const isMember =
-    event &&
-    (event.organizer.equals(userId) ||
-      event.participants.some(person => person.user?.equals(userId)))
-  if (!isMember) {
+  if (!event || !isMember(event, req.user._id)) {
     return res.status(404).json(notFound)
   }
   // participant JSON leaves out each guest's return token
   res.json({ ...event.toJSON(), participants: event.participants })
 })
 
+// Mock response only: eligibility is checked by the front-end for this sprint.
+// Return a closed copy without changing the shared event or settlement data.
 router.post('/:eventId/close', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
   if (!event) {
@@ -296,8 +317,43 @@ router.post('/:eventId/receipts', (req, res) => {
   })
 })
 
-// the organizer renames someone in the event (#129). Like the payment routes,
-// it replies with the new state and saves nothing
+// the organizer renames someone in an event saved in MongoDB, and the new
+// name is saved (#196). Mock ids skip to the next route below
+router.post(
+  '/:eventId/participants/:participantId/rename',
+  (req, res, next) =>
+    isDatabaseId(req.params.eventId) ? next() : next('route'),
+  requireAuth,
+  async (req, res) => {
+    const event = await Event.findById(req.params.eventId)
+    // someone outside the event can't tell that it exists
+    if (!event || !isMember(event, req.user._id)) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+    if (!event.organizer.equals(req.user._id)) {
+      return res
+        .status(403)
+        .json({ error: 'Only the organizer can rename people.' })
+    }
+    // .id() finds a person in this event only, so another event's people are safe
+    const participant = isDatabaseId(req.params.participantId)
+      ? event.participants.id(req.params.participantId)
+      : null
+    if (!participant) {
+      return res.status(404).json({ error: 'Participant not found.' })
+    }
+    const { name, error } = checkName(req.body)
+    if (error) {
+      return res.status(400).json({ error })
+    }
+    participant.name = name
+    await event.save()
+    res.json(participant)
+  },
+)
+
+// the organizer renames someone in a mock event (#129). Like the payment
+// routes, it replies with the new state and saves nothing
 router.post('/:eventId/participants/:participantId/rename', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
   if (!event) {
@@ -309,12 +365,11 @@ router.post('/:eventId/participants/:participantId/rename', (req, res) => {
   if (!participant) {
     return res.status(404).json({ error: 'Participant not found.' })
   }
-  // req.body is undefined when the request has no JSON body
-  const name = req.body?.name
-  if (typeof name !== 'string' || !name.trim()) {
-    return res.status(400).json({ error: 'Enter a name.' })
+  const { name, error } = checkName(req.body)
+  if (error) {
+    return res.status(400).json({ error })
   }
-  res.json({ ...participant, name: name.trim() })
+  res.json({ ...participant, name })
 })
 
 router.post('/:eventId/receipts/photo', (req, res, next) => {
