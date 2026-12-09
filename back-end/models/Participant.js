@@ -31,6 +31,8 @@ export const ParticipantSchema = new mongoose.Schema({
     default: () => new Date().toISOString().slice(0, 10),
   },
   // only guests get a return link; people with an account sign in instead
+  // Old guest links continue to work after duplicate entries are merged.
+  returnTokenAliases: { type: [String], default: [] },
   returnToken: {
     type: String,
     default: function () {

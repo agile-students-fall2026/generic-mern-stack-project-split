@@ -1,0 +1,7 @@
+# Separate test database with transaction support; the app uses MongoDB Atlas.
+services:
+  mongo-merge:
+    image: mongo:8
+    command: ['mongod', '--replSet', 'rs0', '--bind_ip_all']
+    ports:
+      - '127.0.0.1:27018:27017'
