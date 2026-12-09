@@ -4,7 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 
 import Layout from '../components/Layout.jsx'
 
-import { backend } from '../api.js'
+import { backend, isDatabaseId } from '../api.js'
 
 import JoinedEventsContext from '../JoinedEventsContext.js'
 
@@ -49,6 +49,12 @@ function JoinEvent() {
   useEffect(() => {
     if (reply && reply.code === inviteCode) {
       const participant = reply.participant
+      if (isDatabaseId(participant.eventId)) {
+        navigate('/r/' + encodeURIComponent(participant.returnToken), {
+          replace: true,
+        })
+        return
+      }
       if (joinedAs[participant.eventId] !== participant.id) {
         addJoin(participant)
       } else {

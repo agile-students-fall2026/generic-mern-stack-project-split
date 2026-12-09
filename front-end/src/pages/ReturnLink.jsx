@@ -4,7 +4,7 @@ import { Link, Navigate, useParams } from 'react-router-dom'
 import JoinedEventsContext from '../JoinedEventsContext.js'
 import Layout from '../components/Layout.jsx'
 
-import { backend } from '../api.js'
+import { backend, isDatabaseId } from '../api.js'
 
 function ReturnLink() {
   const { returnToken } = useParams()
@@ -19,6 +19,12 @@ function ReturnLink() {
         const response = await backend.get(
           '/api/return-links/' + encodeURIComponent(returnToken),
         )
+
+        if (isDatabaseId(link.eventId)) {
+          if (!ignore) setResult({ ...link, returnToken, savedGuest: true })
+          return
+        }
+
         const link = response.data
 
         const eventResponse = await backend.get(
@@ -75,12 +81,23 @@ function ReturnLink() {
   useEffect(() => {
     if (
       result &&
+      !result.savedGuest &&
       result.returnToken === returnToken &&
       joinedAs[result.eventId] !== result.participantId
     ) {
       addJoin({ id: result.participantId, eventId: result.eventId })
     }
   }, [result, returnToken, joinedAs, addJoin])
+
+  if (result && result.savedGuest && result.returnToken === returnToken) {
+    return (
+      <Layout title="Split">
+        <h1 className="text-heading font-bold">{result.eventName}</h1>
+        <p>Welcome back, {result.participantName}.</p>
+        <p>Bookmark this page to return as the same guest. Keep it private.</p>
+      </Layout>
+    )
+  }
 
   if (
     result &&
