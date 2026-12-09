@@ -80,7 +80,7 @@ describe('GET /api/events/:eventId/settlement', () => {
     return user ? req.set('Authorization', `JWT ${user.generateJWT()}`) : req
   }
 
-  it('gives the organizer one payment for each pair who are not even', async () => {
+  it('gives the organizer both plans', async () => {
     const res = await getSettlement(lisbon.id, alex)
 
     expect(res).to.have.status(200)
@@ -101,6 +101,21 @@ describe('GET /api/events/:eventId/settlement', () => {
           status: 'unpaid',
         },
       ],
+      // Alex is owed $45 overall, so Sam ($30) and Maya ($15) both pay Alex
+      fewest: [
+        {
+          fromId: samId.toString(),
+          toId: alexId.toString(),
+          amountCents: 3000,
+          status: 'unpaid',
+        },
+        {
+          fromId: mayaId.toString(),
+          toId: alexId.toString(),
+          amountCents: 1500,
+          status: 'unpaid',
+        },
+      ],
     })
   })
 
@@ -114,6 +129,21 @@ describe('GET /api/events/:eventId/settlement', () => {
     )
 
     expect(mayaToSam.amountCents).to.equal(1000)
+  })
+
+  it('updates the fewest transfers plan after a new receipt', async () => {
+    // Sam paid $45 for Alex, which evens Alex and Sam out
+    await Receipt.create(receipt(lisbon, samId, [alexId], 4500))
+    const res = await getSettlement(lisbon.id, alex)
+
+    expect(res.body.fewest).to.deep.equal([
+      {
+        fromId: mayaId.toString(),
+        toId: samId.toString(),
+        amountCents: 1500,
+        status: 'unpaid',
+      },
+    ])
   })
 
   it('lets a participant with an account see the plan too', async () => {
@@ -138,7 +168,7 @@ describe('GET /api/events/:eventId/settlement', () => {
     const res = await getSettlement(lisbon.id, alex)
 
     expect(res).to.have.status(200)
-    expect(res.body).to.deep.equal({ all: [] })
+    expect(res.body).to.deep.equal({ all: [], fewest: [] })
   })
 
   it('responds with 404 for an event the user isn’t in', async () => {
