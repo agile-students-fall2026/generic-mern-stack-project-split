@@ -1,47 +1,71 @@
 import { expect, use } from 'chai'
 import chaiHttp, { request } from 'chai-http'
+import jwt from 'jsonwebtoken'
 import app from '../app.js'
+import User from '../models/User.js'
 
-process.env.NODE_ENV = 'test'
 use(chaiHttp)
 
 function register(body) {
   return request.execute(app).post('/api/auth/register').send(body)
 }
 
-const valid = { email: 'jamie@example.com', password: 'mock-password' }
+// every account these tests make uses this domain, so cleanup only removes them
+const valid = { email: 'jamie@register.test', password: 'correct horse' }
 
 describe('POST /api/auth/register', () => {
-  it('responds with 201 and the new account', async () => {
+  // the unique email index must exist before the duplicate tests
+  before(() => User.init())
+  afterEach(() => User.deleteMany({ email: /@register\.test$/ }))
+
+  it('responds with 201 and a token for the new account', async () => {
     const res = await register(valid)
 
     expect(res).to.have.status(201)
     expect(res).to.be.json
-    expect(res.body).to.deep.equal({
-      id: 'u_new',
-      name: null,
-      email: 'jamie@example.com',
-    })
+    expect(res.body).to.have.all.keys('token')
+
+    const user = await User.findOne({ email: valid.email })
+    const payload = jwt.verify(res.body.token, process.env.JWT_SECRET)
+    expect(payload.id).to.equal(user.id)
   })
 
-  it('trims spaces around the email', async () => {
-    const res = await register({ ...valid, email: '  jamie@example.com  ' })
+  it('saves the account with a hash instead of the password', async () => {
+    await register(valid)
+    const user = await User.findOne({ email: valid.email })
 
-    expect(res).to.have.status(201)
-    expect(res.body.email).to.equal('jamie@example.com')
+    expect(user.password).to.not.equal(valid.password)
+    expect(await user.validPassword(valid.password)).to.equal(true)
+  })
+
+  it('saves the email trimmed and in lowercase', async () => {
+    await register({ ...valid, email: '  Jamie@Register.TEST  ' })
+
+    expect(await User.countDocuments({ email: valid.email })).to.equal(1)
   })
 
   it('never sends the password back', async () => {
     const res = await register(valid)
 
-    expect(res.body).to.not.have.property('password')
+    expect(JSON.stringify(res.body)).to.not.include(valid.password)
   })
 
-  it('does not change the mock data', async () => {
+  it('responds with 409 when the email is already in use', async () => {
     await register(valid)
-    const res = await request.execute(app).get('/api/user')
+    const res = await register(valid)
 
-    expect(res.body.email).to.equal('alex@example.com')
+    expect(res).to.have.status(409)
+    expect(res.body.error).to.equal(
+      'An account with this email already exists.',
+    )
+    expect(await User.countDocuments({ email: valid.email })).to.equal(1)
+  })
+
+  it('treats the email the same whatever its capital letters', async () => {
+    await register(valid)
+    const res = await register({ ...valid, email: 'JAMIE@register.test' })
+
+    expect(res).to.have.status(409)
   })
 
   it('responds with 400 when no body is sent', async () => {
@@ -52,10 +76,10 @@ describe('POST /api/auth/register', () => {
   })
 
   for (const [label, body] of [
-    ['is missing', { password: 'mock-password' }],
-    ['is empty', { email: '', password: 'mock-password' }],
-    ['is only spaces', { email: '   ', password: 'mock-password' }],
-    ['is not text', { email: 42, password: 'mock-password' }],
+    ['is missing', { password: 'correct horse' }],
+    ['is empty', { email: '', password: 'correct horse' }],
+    ['is only spaces', { email: '   ', password: 'correct horse' }],
+    ['is not text', { email: 42, password: 'correct horse' }],
   ]) {
     it(`responds with 400 when the email ${label}`, async () => {
       const res = await register(body)
@@ -66,30 +90,18 @@ describe('POST /api/auth/register', () => {
   }
 
   for (const [label, body] of [
-    ['is missing', { email: 'jamie@example.com' }],
-    ['is empty', { email: 'jamie@example.com', password: '' }],
-    ['is only spaces', { email: 'jamie@example.com', password: '   ' }],
+    ['is missing', { email: 'jamie@register.test' }],
+    ['is empty', { email: 'jamie@register.test', password: '' }],
+    ['is only spaces', { email: 'jamie@register.test', password: '   ' }],
   ]) {
     it(`responds with 400 when the password ${label}`, async () => {
       const res = await register(body)
 
       expect(res).to.have.status(400)
       expect(res.body.error).to.equal('Enter your password.')
+      expect(await User.countDocuments({ email: /@register\.test$/ })).to.equal(
+        0,
+      )
     })
   }
-
-  it('responds with 409 when the email is already in use', async () => {
-    const res = await register({ ...valid, email: 'alex@example.com' })
-
-    expect(res).to.have.status(409)
-    expect(res.body.error).to.equal(
-      'An account with this email already exists.',
-    )
-  })
-
-  it('treats the email the same whatever its capital letters', async () => {
-    const res = await register({ ...valid, email: 'Alex@Example.com' })
-
-    expect(res).to.have.status(409)
-  })
 })

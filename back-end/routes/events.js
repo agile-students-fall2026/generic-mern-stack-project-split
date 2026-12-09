@@ -3,8 +3,12 @@ import path from 'node:path'
 import { Router } from 'express'
 import { body, validationResult } from 'express-validator'
 import multer from 'multer'
+import mongoose from 'mongoose'
 import requireAuth from '../middleware/require-auth.js'
 import Event from '../models/Event.js'
+import Receipt from '../models/Receipt.js'
+import SettlementPayment from '../models/SettlementPayment.js'
+import { getEventSettlement } from '../services/settlement.js'
 
 import events from '../mock/events.json' with { type: 'json' }
 
@@ -113,6 +117,83 @@ router.get('/:eventId', (req, res) => {
   res.status(404).json({ error: 'Event not found.' })
 })
 
+// a MongoDB id is 24 hex characters; mock ids look like evt_lisbon
+function isDatabaseId(id) {
+  return mongoose.isObjectIdOrHexString(id)
+}
+
+// the organizer, or a participant linked to the user's account
+function isMember(event, userId) {
+  return (
+    event.organizer.equals(userId) ||
+    event.participants.some(person => person.user?.equals(userId))
+  )
+}
+
+// the new name from a rename request, or the error to show (#196)
+function checkName(body) {
+  // req.body is undefined when the request has no JSON body
+  const name = body?.name
+  if (typeof name !== 'string' || !name.trim()) {
+    return { error: 'Enter a name.' }
+  }
+  if (name.trim().length > 50) {
+    return { error: 'Name must be at most 50 characters.' }
+  }
+  return { name: name.trim() }
+}
+
+// the People screen for an event saved in MongoDB (#195). Only someone in the
+// event (its organizer, or a participant linked to their account) gets the
+// list; for anyone else the event does not exist, so other events stay hidden
+router.get('/:eventId/participants', requireAuth, async (req, res) => {
+  const notFound = { error: 'Event not found.' }
+  if (!isDatabaseId(req.params.eventId)) {
+    return res.status(404).json(notFound)
+  }
+  const event = await Event.findById(req.params.eventId)
+  if (!event || !isMember(event, req.user._id)) {
+    return res.status(404).json(notFound)
+  }
+  // participant JSON leaves out each guest's return token
+  res.json({ ...event.toJSON(), participants: event.participants })
+})
+
+// the receipt list for an event saved in MongoDB (#201). Like the People
+// screen, only someone in the event gets it, and only this event's receipts
+router.get('/:eventId/receipts', requireAuth, async (req, res) => {
+  const notFound = { error: 'Event not found.' }
+  if (!isDatabaseId(req.params.eventId)) {
+    return res.status(404).json(notFound)
+  }
+  const event = await Event.findById(req.params.eventId)
+  if (!event || !isMember(event, req.user._id)) {
+    return res.status(404).json(notFound)
+  }
+  // oldest first, like the mock data; receipts on the same day stay in the
+  // order they were added
+  const receipts = await Receipt.find({ eventId: event._id }).sort({
+    date: 1,
+    _id: 1,
+  })
+  res.json(receipts)
+})
+
+// the standard Settle up plan for an event saved in MongoDB, worked out from
+// its saved receipts (#205). Like the other saved event routes, only someone
+// in the event gets it
+router.get('/:eventId/settlement', requireAuth, async (req, res) => {
+  const notFound = { error: 'Event not found.' }
+  if (!isDatabaseId(req.params.eventId)) {
+    return res.status(404).json(notFound)
+  }
+  const event = await Event.findById(req.params.eventId)
+  if (!event || !isMember(event, req.user._id)) {
+    return res.status(404).json(notFound)
+  }
+  res.json(await getEventSettlement(event))
+})
+
 // Mock response only: eligibility is checked by the front-end for this sprint.
 // Return a closed copy without changing the shared event or settlement data.
 router.post('/:eventId/close', (req, res) => {
@@ -187,6 +268,66 @@ router.post('/:eventId/payments/mark-paid', (req, res) => {
 
 // the receiver confirms the money arrived (#137): a pending payment becomes
 // confirmed. Like mark paid, it replies with the new state and saves nothing
+// the person receiving a payment in an event saved in MongoDB confirms that
+// the money arrived, and the confirmation is saved (#208). Mock ids skip to
+// the next route below. Every check runs before anything is saved, so a
+// refused request leaves the stored payment as it was
+router.post(
+  '/:eventId/payments/confirm',
+  (req, res, next) =>
+    isDatabaseId(req.params.eventId) ? next() : next('route'),
+  requireAuth,
+  async (req, res) => {
+    const event = await Event.findById(req.params.eventId)
+    if (!event || !isMember(event, req.user._id)) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+
+    // the payment must be in the plan the person is looking at
+    const { fromId, toId, plan = 'all' } = req.body ?? {}
+    const settlement = await getEventSettlement(event)
+    const transfer =
+      Object.hasOwn(settlement, plan) &&
+      settlement[plan].find(
+        item => item.fromId === fromId && item.toId === toId,
+      )
+    if (!transfer) {
+      return res.status(404).json({ error: 'Payment not found.' })
+    }
+
+    // only the person the money goes to can say it arrived
+    const recipient = event.participants.id(transfer.toId)
+    if (!recipient.user?.equals(req.user._id)) {
+      return res.status(403).json({
+        error: 'Only the person receiving this payment can confirm it.',
+      })
+    }
+
+    // pending to confirmed is the only change allowed. The status is part of
+    // the search, so an unpaid or already confirmed payment is never changed,
+    // even if two confirmations arrive at once
+    const payment = await SettlementPayment.findOneAndUpdate(
+      {
+        eventId: event._id,
+        payerId: transfer.fromId,
+        recipientId: transfer.toId,
+        amountCents: transfer.amountCents,
+        status: 'pending',
+      },
+      { $set: { status: 'confirmed' } },
+      { new: true },
+    )
+    if (!payment) {
+      return res
+        .status(409)
+        .json({ error: 'Only a payment marked as paid can be confirmed.' })
+    }
+    res.json({ ...transfer, status: payment.status })
+  },
+)
+
+// the mock version of confirming a payment (#138): replies with the new state
+// and saves nothing
 router.post('/:eventId/payments/confirm', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
   if (!event) {
@@ -267,6 +408,20 @@ router.post('/:eventId/receipts', (req, res) => {
         .json({ error: 'Enter valid share amounts in cents.' })
     }
 
+    let participantFound = false
+    for (const person of event.participants) {
+      if (person.id === share.participantId) {
+        participantFound = true
+        break
+      }
+    }
+
+    if (!participantFound) {
+      return res
+        .status(400)
+        .json({ error: 'Choose a participant from this event.' })
+    }
+
     const amountCents = share.amountCents
     if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
       return res
@@ -318,8 +473,43 @@ router.post('/:eventId/receipts', (req, res) => {
   })
 })
 
-// the organizer renames someone in the event (#129). Like the payment routes,
-// it replies with the new state and saves nothing
+// the organizer renames someone in an event saved in MongoDB, and the new
+// name is saved (#196). Mock ids skip to the next route below
+router.post(
+  '/:eventId/participants/:participantId/rename',
+  (req, res, next) =>
+    isDatabaseId(req.params.eventId) ? next() : next('route'),
+  requireAuth,
+  async (req, res) => {
+    const event = await Event.findById(req.params.eventId)
+    // someone outside the event can't tell that it exists
+    if (!event || !isMember(event, req.user._id)) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+    if (!event.organizer.equals(req.user._id)) {
+      return res
+        .status(403)
+        .json({ error: 'Only the organizer can rename people.' })
+    }
+    // .id() finds a person in this event only, so another event's people are safe
+    const participant = isDatabaseId(req.params.participantId)
+      ? event.participants.id(req.params.participantId)
+      : null
+    if (!participant) {
+      return res.status(404).json({ error: 'Participant not found.' })
+    }
+    const { name, error } = checkName(req.body)
+    if (error) {
+      return res.status(400).json({ error })
+    }
+    participant.name = name
+    await event.save()
+    res.json(participant)
+  },
+)
+
+// the organizer renames someone in a mock event (#129). Like the payment
+// routes, it replies with the new state and saves nothing
 router.post('/:eventId/participants/:participantId/rename', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
   if (!event) {
@@ -331,12 +521,11 @@ router.post('/:eventId/participants/:participantId/rename', (req, res) => {
   if (!participant) {
     return res.status(404).json({ error: 'Participant not found.' })
   }
-  // req.body is undefined when the request has no JSON body
-  const name = req.body?.name
-  if (typeof name !== 'string' || !name.trim()) {
-    return res.status(400).json({ error: 'Enter a name.' })
+  const { name, error } = checkName(req.body)
+  if (error) {
+    return res.status(400).json({ error })
   }
-  res.json({ ...participant, name: name.trim() })
+  res.json({ ...participant, name })
 })
 
 router.post('/:eventId/receipts/photo', (req, res, next) => {
