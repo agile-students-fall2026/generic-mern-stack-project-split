@@ -8,6 +8,7 @@ import Event from '../models/Event.js'
 import Receipt from '../models/Receipt.js'
 import SettlementPayment from '../models/SettlementPayment.js'
 import { getEventSettlement } from '../services/settlement.js'
+import { saveEqualSplitReceipt } from '../services/saveEqualSplitReceipt.js'
 import newEvent from '../mock/create-event.json' with { type: 'json' }
 
 import events from '../mock/events.json' with { type: 'json' }
@@ -18,11 +19,6 @@ import created from '../mock/events/evt_7hq2xm.json' with { type: 'json' }
 import settling from '../mock/events/evt_lisbon_settling.json' with { type: 'json' }
 
 import returnLinks from '../mock/return-links.json' with { type: 'json' }
-
-import mongoose from 'mongoose'
-import requireAuth from '../middleware/require-auth.js'
-import Event from '../models/Event.js'
-import { saveEqualSplitReceipt } from '../services/saveEqualSplitReceipt.js'
 
 const router = Router()
 
