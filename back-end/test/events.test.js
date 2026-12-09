@@ -2,6 +2,7 @@ import { expect, use } from 'chai'
 import chaiHttp, { request } from 'chai-http'
 import app from '../app.js'
 import Event from '../models/Event.js'
+import Receipt from '../models/Receipt.js'
 import User from '../models/User.js'
 
 process.env.NODE_ENV = 'test'
@@ -69,6 +70,50 @@ describe('GET /api/events', () => {
         totalCents: 0,
       },
     ])
+  })
+
+  it('counts the people in an event and adds up its receipts', async () => {
+    const event = await Event.create({
+      name: 'Lake house',
+      organizer: user._id,
+      inviteCode: 'lak-TEST',
+      participants: [
+        { name: 'Sam', user: user._id, role: 'organizer' },
+        { name: 'Maya' },
+        { name: 'Jordan' },
+      ],
+    })
+    const [sam, maya] = event.participants
+    const receipt = {
+      eventId: event._id,
+      merchant: 'Groceries',
+      date: '2026-11-25',
+      payerId: sam._id,
+      split: 'equal',
+    }
+    await Receipt.create([
+      {
+        ...receipt,
+        totalCents: 1000,
+        shares: [
+          { participantId: sam._id, amountCents: 500 },
+          { participantId: maya._id, amountCents: 500 },
+        ],
+      },
+      {
+        ...receipt,
+        totalCents: 250,
+        shares: [{ participantId: maya._id, amountCents: 250 }],
+      },
+    ])
+
+    try {
+      const res = await getEvents()
+      const listed = res.body.find(item => item.id === event.id)
+      expect(listed).to.include({ participantCount: 3, totalCents: 1250 })
+    } finally {
+      await Receipt.deleteMany({ eventId: event._id })
+    }
   })
 
   it("leaves out another organizer's events", async () => {
