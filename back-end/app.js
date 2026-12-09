@@ -17,7 +17,13 @@ import returnLinksRouter from './routes/return-links.js'
 const app = express()
 
 // skip runs per request, because the test sets NODE_ENV after importing this module
-app.use(morgan('dev', { skip: () => process.env.NODE_ENV === 'test' }))
+app.use(
+  morgan('dev', {
+    skip: req =>
+      process.env.NODE_ENV === 'test' ||
+      req.path.toLowerCase().startsWith('/api/return-links/'),
+  }),
+)
 // browsers block the front end's requests unless the server names its address.
 // localhost and 127.0.0.1 are the same computer but count as different
 // addresses, so both are allowed unless FRONT_END_DOMAIN says otherwise
