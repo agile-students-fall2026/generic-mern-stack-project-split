@@ -71,7 +71,7 @@ function MyEvents() {
     let ignore = false
 
     backend
-      .get('/api/user')
+      .get('/api/user/me')
       .then(response => {
         if (!ignore) {
           setUser(response.data)
