@@ -109,6 +109,25 @@ describe('Saved event details', () => {
     expect(res).to.have.status(401)
   })
 
+  it('does not show another organizer the people, receipts, or settlement', async () => {
+    for (const page of ['/participants', '/receipts', '/settlement']) {
+      const res = await getEvent(outsider, event.id + page)
+      expect(res).to.have.status(404)
+    }
+  })
+
+  it('does not let another organizer close the event', async () => {
+    const res = await request
+      .execute(app)
+      .post('/api/events/' + event.id + '/close')
+      .set('Authorization', 'JWT ' + outsider.generateJWT())
+
+    expect(res).to.have.status(404)
+
+    const saved = await Event.findById(event.id)
+    expect(saved.status).to.equal('active')
+  })
+
   it('returns 404 for an outsider and for a missing event', async () => {
     const hidden = await getEvent(outsider, event.id)
     const missing = await getEvent(owner, new mongoose.Types.ObjectId())
