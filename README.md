@@ -208,10 +208,12 @@ It adds the organizer Alex (`alex@example.com`) with the active Lisbon trip and 
 The tests use their own MongoDB, never the team's Atlas database. Start it from the repository root, then run the tests:
 
 ```bash
-docker compose up -d
+docker compose up -d --wait
 cd back-end
 npm test
 ```
+
+`--wait` waits until the database is ready. It runs as a one-server replica set, because merging participants saves in a transaction and MongoDB only allows transactions on a replica set. If you started it before this change, run `docker compose down -v` once first.
 
 The tests connect to `mongodb://127.0.0.1:27017/split-test`, or to `MONGODB_TEST_URI` if you set it in the shell or in `back-end/.env`. Its database name must end in `-test`, because the tests delete that database when they finish. Stop the database with `docker compose down`.
 
