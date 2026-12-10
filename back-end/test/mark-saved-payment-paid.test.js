@@ -127,6 +127,37 @@ describe('POST /api/events/:eventId/payments/mark-paid (saved)', () => {
     ])
   })
 
+  it('refuses a plan that is not one of the two plans', async () => {
+    for (const plan of [['all'], { toString: 1 }, 7]) {
+      const res = await markPaid(lisbon.id, { ...mayaToAlex(), plan }, maya)
+
+      expect(res).to.have.status(404)
+      expect(res.body.error).to.equal('Payment not found.')
+    }
+    expect(await stored(mayaId, alexId)).to.deep.equal([])
+  })
+
+  it('refuses when the amount is not the one the payer saw', async () => {
+    const res = await markPaid(
+      lisbon.id,
+      { ...mayaToAlex(), amountCents: 2500 },
+      maya,
+    )
+
+    expect(res).to.have.status(409)
+    expect(res.body.error).to.equal(
+      'This payment changed. Reload to see the new amount.',
+    )
+    expect(await stored(mayaId, alexId)).to.deep.equal([])
+
+    const same = await markPaid(
+      lisbon.id,
+      { ...mayaToAlex(), amountCents: 3000 },
+      maya,
+    )
+    expect(same).to.have.status(200)
+  })
+
   it('refuses to mark the same payment twice', async () => {
     await markPaid(lisbon.id, mayaToAlex(), maya)
     const res = await markPaid(lisbon.id, mayaToAlex(), maya)
