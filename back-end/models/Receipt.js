@@ -79,7 +79,7 @@ const ReceiptSchema = new mongoose.Schema({
         'Use unique participants and shares that add up to the receipt total; percentage shares must total 100%.',
     },
   },
-  // Store a file location only. Uploading and attachment ownership belong to #202.
+  // Store a file location only. The receipts route checks it was uploaded for this event (#202).
   photoUrl: { type: String, trim: true, default: null },
 })
 

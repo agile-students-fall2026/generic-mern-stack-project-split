@@ -9,5 +9,6 @@ export function saveEqualSplitReceipt(event, receipt) {
     payerId: receipt.payerId,
     split: 'equal',
     shares: receipt.shares,
+    photoUrl: receipt.photoUrl,
   })
 }
