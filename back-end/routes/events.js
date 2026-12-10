@@ -1,4 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { Router } from 'express'
 import { body, validationResult } from 'express-validator'
@@ -677,13 +678,14 @@ router.post(
         })
       }
 
-      if (
-        receipt.photoUrl != null &&
-        !isEventPhotoUrl(req, event, receipt.photoUrl)
-      ) {
-        return res
-          .status(400)
-          .json({ error: 'Attach a photo uploaded for this event.' })
+      let photoPath = null
+      if (receipt.photoUrl != null) {
+        photoPath = eventPhotoPath(event, receipt.photoUrl)
+        if (!photoPath) {
+          return res
+            .status(400)
+            .json({ error: 'Attach a photo uploaded for this event.' })
+        }
       }
 
       if (split === 'equal') {
@@ -755,12 +757,15 @@ router.post(
             payerId: receipt.payerId,
             split: 'percent',
             shares: savedShares,
-            photoUrl: receipt.photoUrl,
+            photoUrl: photoPath,
           })
           return res.status(201).json(saved)
         }
 
-        const saved = await saveEqualSplitReceipt(event, receipt)
+        const saved = await saveEqualSplitReceipt(event, {
+          ...receipt,
+          photoUrl: photoPath,
+        })
         return res.status(201).json(saved)
       } catch (error) {
         if (error.name === 'ValidationError') {
@@ -846,23 +851,20 @@ router.post('/:eventId/participants/:participantId/rename', (req, res) => {
   res.json({ ...participant, name })
 })
 
-// the address a stored photo is served at, as the upload replies with it
-function photoUrlOf(req, filename) {
-  return `${req.protocol}://${req.get('host')}/uploads/${filename}`
-}
-
-// a photo address this server gave out for this event's upload, and nothing
-// else: the name must be exactly what uploadPhoto makes for this event
-function isEventPhotoUrl(req, event, photoUrl) {
+// the path to store for a photo address the upload replied with, or null to
+// refuse it. Its host is ignored, so a receipt never keeps or trusts one; the
+// file must be one uploadPhoto stored for this event
+function eventPhotoPath(event, photoUrl) {
+  const url =
+    typeof photoUrl === 'string' && URL.canParse(photoUrl)
+      ? new URL(photoUrl)
+      : null
+  // anything the parser would change, like .. or a query, was not the reply
+  if (!url || photoUrl !== url.origin + url.pathname) return null
   const name = new RegExp(
-    `^${event.id}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp|gif)$`,
-  )
-  const start = photoUrlOf(req, '')
-  return (
-    typeof photoUrl === 'string' &&
-    photoUrl.startsWith(start) &&
-    name.test(photoUrl.slice(start.length))
-  )
+    `^/uploads/(${event.id}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp|gif))$`,
+  ).exec(url.pathname)?.[1]
+  return name && existsSync(path.join(uploadsDir, name)) ? url.pathname : null
 }
 
 function sendPhoto(req, res, next) {
@@ -874,10 +876,8 @@ function sendPhoto(req, res, next) {
         .status(400)
         .json({ error: 'Send one JPEG, PNG, WebP, or GIF photo up to 10 MB.' })
     }
-    // shortcut: the full address keeps the back end's host from upload time,
-    // so the img on the front end can load it as is. Store only the file name
-    // and add the host when reading once the back end can move to a new address
-    res.status(201).json({ photoUrl: photoUrlOf(req, req.file.filename) })
+    const host = `${req.protocol}://${req.get('host')}`
+    res.status(201).json({ photoUrl: `${host}/uploads/${req.file.filename}` })
   })
 }
 
