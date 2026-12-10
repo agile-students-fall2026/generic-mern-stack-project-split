@@ -18,10 +18,9 @@ const png = Buffer.from(
   'base64',
 )
 
-// the photos stored for an event: their file names start with its id
-async function photosOf(eventId) {
-  const names = await readdir(uploadsDir).catch(() => [])
-  return names.filter(name => name.startsWith(eventId))
+// every file in the uploads folder, which may not exist yet
+function uploadedFiles() {
+  return readdir(uploadsDir).catch(() => [])
 }
 
 // #202: a photo uploaded for an event saved in MongoDB is linked to that
@@ -30,6 +29,7 @@ describe('Receipt photos for a saved event', () => {
   // one server for every request, so each photo address has the same host
   let agent
   let owner, other, ownerToken, event, second, closed
+  const missing = new mongoose.Types.ObjectId().toString()
 
   function upload(eventId, token, file = png, name = 'receipt.png') {
     const req = agent
@@ -49,6 +49,14 @@ describe('Receipt photos for a saved event', () => {
       .post(`/api/events/${eventId}/receipts`)
       .set('Authorization', `JWT ${ownerToken}`)
       .send(receipt)
+  }
+
+  // the photo on the server, at the path a receipt keeps
+  async function expectServed(photoPath) {
+    const res = await agent.get(photoPath).buffer()
+    expect(res).to.have.status(200)
+    expect(res).to.have.header('content-type', 'image/png')
+    expect(res.body.equals(png)).to.equal(true)
   }
 
   function readReceipts() {
@@ -114,46 +122,52 @@ describe('Receipt photos for a saved event', () => {
   after(async () => {
     agent.close()
     const events = [event, second, closed]
-    for (const item of events) {
-      for (const name of await photosOf(item.id)) {
+    // a photo for any of these events, even one written by mistake
+    const ids = events.map(item => item.id).concat(missing)
+    for (const name of await uploadedFiles()) {
+      if (ids.some(id => name.startsWith(id))) {
         await rm(path.join(uploadsDir, name))
       }
     }
-    const ids = events.map(item => item._id)
-    await Receipt.deleteMany({ eventId: { $in: ids } })
-    await Event.deleteMany({ _id: { $in: ids } })
+    const eventIds = events.map(item => item._id)
+    await Receipt.deleteMany({ eventId: { $in: eventIds } })
+    await Event.deleteMany({ _id: { $in: eventIds } })
     await User.deleteMany({ _id: { $in: [owner._id, other._id] } })
   })
 
   it('responds with 401 without a token and stores nothing', async () => {
+    const files = await uploadedFiles()
     const res = await upload(event.id)
     expect(res).to.have.status(401)
-    expect(await photosOf(event.id)).to.deep.equal([])
+    expect(await uploadedFiles()).to.have.members(files)
   })
 
   it('responds with 404 for an event that does not exist', async () => {
-    const missing = new mongoose.Types.ObjectId().toString()
+    const files = await uploadedFiles()
     const res = await upload(missing, ownerToken)
     expect(res).to.have.status(404)
     expect(res.body).to.deep.equal({ error: 'Event not found.' })
-    expect(await photosOf(missing)).to.deep.equal([])
+    expect(await uploadedFiles()).to.have.members(files)
   })
 
   it('responds with 404 for someone who may not add receipts', async () => {
+    const files = await uploadedFiles()
     const res = await upload(event.id, other.generateJWT())
     expect(res).to.have.status(404)
     expect(res.body).to.deep.equal({ error: 'Event not found.' })
-    expect(await photosOf(event.id)).to.deep.equal([])
+    expect(await uploadedFiles()).to.have.members(files)
   })
 
   it('responds with 409 for a closed event and stores nothing', async () => {
+    const files = await uploadedFiles()
     const res = await upload(closed.id, ownerToken)
     expect(res).to.have.status(409)
     expect(res.body).to.deep.equal({ error: 'This event is closed.' })
-    expect(await photosOf(closed.id)).to.deep.equal([])
+    expect(await uploadedFiles()).to.have.members(files)
   })
 
   it('responds with 400 for a file that is not an image', async () => {
+    const files = await uploadedFiles()
     const res = await upload(
       event.id,
       ownerToken,
@@ -162,7 +176,7 @@ describe('Receipt photos for a saved event', () => {
     )
     expect(res).to.have.status(400)
     expect(res.body.error).to.be.a('string').that.is.not.empty
-    expect(await photosOf(event.id)).to.deep.equal([])
+    expect(await uploadedFiles()).to.have.members(files)
   })
 
   it('stores the photo and serves it from /uploads', async () => {
@@ -171,17 +185,15 @@ describe('Receipt photos for a saved event', () => {
     expect(pathname).to.match(
       new RegExp(`^/uploads/${event.id}-[0-9a-f-]{36}\\.png$`),
     )
-    const res = await agent.get(pathname).buffer()
-    expect(res).to.have.status(200)
-    expect(res).to.have.header('content-type', 'image/png')
-    expect(res.body.equals(png)).to.equal(true)
+    await expectServed(pathname)
   })
 
   it('keeps the photo with a saved receipt after the app restarts', async () => {
     const photoUrl = await uploadPhoto()
     const saved = await saveReceipt(equalReceipt(photoUrl))
     expect(saved).to.have.status(201)
-    expect(saved.body.photoUrl).to.equal(photoUrl)
+    // only the path is kept, so no host is stored or trusted
+    expect(saved.body.photoUrl).to.equal(new URL(photoUrl).pathname)
 
     const before = await readReceipts()
     expect(before.body.find(item => item.id === saved.body.id)).to.deep.equal(
@@ -197,8 +209,7 @@ describe('Receipt photos for a saved event', () => {
     expect(after.body.find(item => item.id === saved.body.id)).to.deep.equal(
       saved.body,
     )
-    const image = await agent.get(new URL(photoUrl).pathname).buffer()
-    expect(image.body.equals(png)).to.equal(true)
+    await expectServed(saved.body.photoUrl)
   })
 
   it('stores only the link to the photo, not the image', async () => {
@@ -219,7 +230,7 @@ describe('Receipt photos for a saved event', () => {
       'photoUrl',
       '__v',
     ])
-    expect(stored.photoUrl).to.equal(photoUrl)
+    expect(stored.photoUrl).to.equal(new URL(photoUrl).pathname)
     expect(stored.photoUrl.length).to.be.below(200)
   })
 
@@ -238,9 +249,31 @@ describe('Receipt photos for a saved event', () => {
         { participantId: maya, percent: 40, amountCents: 400 },
       ],
     })
+    const { pathname } = new URL(photoUrl)
     expect(saved).to.have.status(201)
-    expect(saved.body.photoUrl).to.equal(photoUrl)
-    expect((await Receipt.findById(saved.body.id)).photoUrl).to.equal(photoUrl)
+    expect(saved.body.photoUrl).to.equal(pathname)
+    expect((await Receipt.findById(saved.body.id)).photoUrl).to.equal(pathname)
+    await expectServed(pathname)
+  })
+
+  it('keeps only the path when the photo address names another host', async () => {
+    const { pathname } = new URL(await uploadPhoto())
+    const foreign = `http://images.example.test${pathname}`
+    const saved = await saveReceipt(equalReceipt(foreign)).set(
+      'Host',
+      'images.example.test',
+    )
+    expect(saved).to.have.status(201)
+    expect(saved.body.photoUrl).to.equal(pathname)
+
+    const list = await readReceipts()
+    const stored = await Receipt.collection.findOne({
+      _id: new mongoose.Types.ObjectId(saved.body.id),
+    })
+    expect(list.body.find(item => item.id === saved.body.id).photoUrl).to.equal(
+      pathname,
+    )
+    expect(stored.photoUrl).to.equal(pathname)
   })
 
   it('refuses a photo that was not uploaded for this event', async () => {
@@ -250,14 +283,15 @@ describe('Receipt photos for a saved event', () => {
     const name = path.basename(photoUrl)
     const refused = [
       otherEventPhoto,
-      photoUrl.replace(origin, 'http://elsewhere.example'),
+      // the right shape for this event, but never uploaded
+      `${origin}/uploads/${event.id}-12345678-1234-4123-8123-123456789abc.png`,
       `${origin}/uploads/${event.id}-made-up.png`,
       `${origin}/uploads/${event.id}-${name.slice(25, -4)}.exe`,
       `${origin}/uploads/../uploads/${name}`,
       `${origin}/uploads/${name}/../../app.js`,
       `${origin}/uploads/${event.id}/../${name}`,
       `${photoUrl}?size=large`,
-      new URL(photoUrl).pathname,
+      `${photoUrl}#photo`,
       'data:image/png;base64,' + png.toString('base64'),
       42,
     ]
