@@ -666,25 +666,88 @@ router.post(
     }
 
     if (isSavedEvent) {
-      if (receipt.split !== 'equal' || receipt.photoUrl) {
+      if (
+        (receipt.split !== 'equal' && receipt.split !== 'percent') ||
+        receipt.photoUrl
+      ) {
         return res.status(400).json({
-          error: 'Only manually entered equal splits can be saved right now.',
+          error: 'Only manually entered receipts can be saved right now.',
         })
       }
 
-      const baseShare = Math.floor(totalCents / shares.length)
-      for (const share of shares) {
-        if (
-          share.amountCents !== baseShare &&
-          share.amountCents !== baseShare + 1
-        ) {
-          return res
-            .status(400)
-            .json({ error: 'Shares must be split equally.' })
+      if (split === 'equal') {
+        const baseShare = Math.floor(totalCents / shares.length)
+        for (const share of shares) {
+          if (
+            share.amountCents !== baseShare &&
+            share.amountCents !== baseShare + 1
+          ) {
+            return res
+              .status(400)
+              .json({ error: 'Shares must be split equally.' })
+          }
         }
       }
 
       try {
+        if (split === 'percent') {
+          const savedShares = []
+          let totalUnits = 0
+          let assignedCents = 0
+
+          for (const share of shares) {
+            const units = Math.round(share.percent * 100)
+            if (Math.abs(share.percent - units / 100) > 0.000001) {
+              return res.status(400).json({
+                error: 'Use at most two decimal places for percentages.',
+              })
+            }
+
+            const amountCents =
+              Math.floor(totalCents / 10000) * units +
+              Math.floor(((totalCents % 10000) * units) / 10000)
+
+            totalUnits = totalUnits + units
+            assignedCents = assignedCents + amountCents
+            savedShares.push({
+              participantId: share.participantId,
+              percent: units / 100,
+              amountCents: amountCents,
+            })
+          }
+
+          if (totalUnits !== 10000) {
+            return res
+              .status(400)
+              .json({ error: 'Percentages must add up to 100.' })
+          }
+
+          let remaining = totalCents - assignedCents
+          for (const share of savedShares) {
+            if (remaining > 0 && share.percent > 0) {
+              share.amountCents = share.amountCents + 1
+              remaining = remaining - 1
+            }
+          }
+
+          if (remaining !== 0) {
+            return res
+              .status(400)
+              .json({ error: 'Shares must add up to the total.' })
+          }
+
+          const saved = await Receipt.create({
+            eventId: event._id,
+            merchant: receipt.merchant,
+            date: receipt.date,
+            totalCents: totalCents,
+            payerId: receipt.payerId,
+            split: 'percent',
+            shares: savedShares,
+          })
+          return res.status(201).json(saved)
+        }
+
         const saved = await saveEqualSplitReceipt(event, receipt)
         return res.status(201).json(saved)
       } catch (error) {
