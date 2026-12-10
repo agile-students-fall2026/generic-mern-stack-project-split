@@ -313,11 +313,18 @@ function SettleUpEvent({ eventId }) {
     setSavingPaid(true)
     setMarkPaidError('')
     backend
-      .post(`/api/events/${encodeURIComponent(eventId)}/payments/mark-paid`, {
-        fromId: target.fromId,
-        toId: target.toId,
-        plan: showFewest ? 'fewest' : 'all',
-      })
+      .post(
+        `/api/events/${encodeURIComponent(eventId)}/payments/mark-paid`,
+        {
+          fromId: target.fromId,
+          toId: target.toId,
+          plan: showFewest ? 'fewest' : 'all',
+          amountCents: target.amountCents,
+        },
+        // a saved event saves the payment, so the back end needs to know
+        // who you are (#207)
+        { headers: authHeaders() },
+      )
       .then(response => {
         setStatus(target, response.data.status)
         setAnnouncement(
@@ -331,8 +338,18 @@ function SettleUpEvent({ eventId }) {
         )
         setMarkingPaid(null)
       })
-      .catch(() => {
-        setMarkPaidError('Could not mark this as paid. Try again.')
+      .catch(error => {
+        // the sign in ran out, so sign in again
+        if (error.response?.status === 401) {
+          localStorage.removeItem('splitToken')
+          navigate('/sign-in', { replace: true })
+          return
+        }
+        // the server explains a 403, 404 or 409; otherwise the request never got there
+        setMarkPaidError(
+          error.response?.data?.error ||
+            'Could not mark this as paid. Try again.',
+        )
       })
       .finally(() => {
         setSavingPaid(false)

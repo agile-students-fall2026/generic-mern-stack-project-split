@@ -428,6 +428,71 @@ router.post('/:eventId/participants/merge', (req, res) => {
   res.json({ participants })
 })
 
+// the person paying in an event saved in MongoDB says they paid, and the
+// payment is saved as pending until the recipient confirms it (#207). Mock ids
+// skip to the next route below
+router.post(
+  '/:eventId/payments/mark-paid',
+  (req, res, next) =>
+    isDatabaseId(req.params.eventId) ? next() : next('route'),
+  requireAuth,
+  serializeEventWrite(async (req, res) => {
+    const event = await Event.findById(req.params.eventId)
+    if (!event || !isMember(event, req.user._id)) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+    if (event.status === 'closed') {
+      return res.status(409).json({ error: 'This event is closed.' })
+    }
+
+    // the payment must be in the plan the person is looking at
+    const { fromId, toId, plan = 'all', amountCents } = req.body ?? {}
+    const settlement = await getEventSettlement(event)
+    const transfer =
+      (plan === 'all' || plan === 'fewest') &&
+      settlement[plan].find(
+        item => item.fromId === fromId && item.toId === toId,
+      )
+    if (!transfer) {
+      return res.status(404).json({ error: 'Payment not found.' })
+    }
+    // a receipt added while the person was deciding changes what they owe,
+    // and they are saying they paid the amount they saw
+    if (amountCents !== undefined && amountCents !== transfer.amountCents) {
+      return res.status(409).json({
+        error: 'This payment changed. Reload to see the new amount.',
+      })
+    }
+
+    // only the person the money comes from can say they paid
+    const payer = event.participants.id(transfer.fromId)
+    if (!payer.user?.equals(req.user._id)) {
+      return res.status(403).json({
+        error: 'Only the person making this payment can mark it paid.',
+      })
+    }
+
+    // unpaid to pending is the only change allowed. serializeEventWrite runs
+    // one write per event at a time, so two requests cannot both save a record
+    if (transfer.status !== 'unpaid') {
+      return res
+        .status(409)
+        .json({ error: 'This payment is already marked paid.' })
+    }
+    await SettlementPayment.findOneAndUpdate(
+      {
+        eventId: event._id,
+        payerId: transfer.fromId,
+        recipientId: transfer.toId,
+        amountCents: transfer.amountCents,
+      },
+      { $set: { status: 'pending' } },
+      { upsert: true },
+    )
+    res.json({ ...transfer, status: 'pending' })
+  }),
+)
+
 router.post('/:eventId/payments/mark-paid', (req, res) => {
   const event = eventDetails.find(item => item.id === req.params.eventId)
   if (!event) {
