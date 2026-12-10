@@ -131,6 +131,8 @@ describe('Settle and close persistence flow', () => {
     expect(closed, 'close').to.have.status(200)
     expect(closed.body.status).to.equal('closed')
     const closedAt = closed.body.closedAt
+    // a real time, so the checks after the restart cannot pass on an empty one
+    expect(new Date(closedAt).toISOString()).to.equal(closedAt)
 
     await restart()
 
