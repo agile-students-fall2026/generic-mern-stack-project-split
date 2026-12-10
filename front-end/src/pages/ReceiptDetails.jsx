@@ -126,7 +126,8 @@ function ReceiptDetails() {
 
           {receipt.photoUrl && (
             <img
-              src={receipt.photoUrl}
+              // saved receipts keep a path on the back end, mock ones a full URL
+              src={new URL(receipt.photoUrl, backend.defaults.baseURL).href}
               alt={'Receipt from ' + receipt.merchant}
               className="mt-6 w-full rounded-xl"
             />

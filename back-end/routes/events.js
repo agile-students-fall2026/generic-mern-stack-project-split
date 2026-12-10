@@ -1,4 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { Router } from 'express'
 import { body, validationResult } from 'express-validator'
@@ -36,8 +37,13 @@ const photoTypes = {
 const uploadPhoto = multer({
   storage: multer.diskStorage({
     destination: uploadsDir,
-    filename: (req, file, cb) =>
-      cb(null, randomUUID() + photoTypes[file.mimetype]),
+    // a saved event's photos start with its id, so a receipt can only attach
+    // a photo uploaded for its own event
+    filename: (req, file, cb) => {
+      const eventId = req.params.eventId
+      const prefix = isDatabaseId(eventId) ? eventId.toLowerCase() + '-' : ''
+      cb(null, prefix + randomUUID() + photoTypes[file.mimetype])
+    },
   }),
   fileFilter: (req, file, cb) =>
     cb(null, Object.hasOwn(photoTypes, file.mimetype)),
@@ -731,13 +737,20 @@ router.post(
     }
 
     if (isSavedEvent) {
-      if (
-        (receipt.split !== 'equal' && receipt.split !== 'percent') ||
-        receipt.photoUrl
-      ) {
+      if (receipt.split !== 'equal' && receipt.split !== 'percent') {
         return res.status(400).json({
           error: 'Only manually entered receipts can be saved right now.',
         })
+      }
+
+      let photoPath = null
+      if (receipt.photoUrl != null) {
+        photoPath = eventPhotoPath(event, receipt.photoUrl)
+        if (!photoPath) {
+          return res
+            .status(400)
+            .json({ error: 'Attach a photo uploaded for this event.' })
+        }
       }
 
       if (split === 'equal') {
@@ -809,11 +822,15 @@ router.post(
             payerId: receipt.payerId,
             split: 'percent',
             shares: savedShares,
+            photoUrl: photoPath,
           })
           return res.status(201).json(saved)
         }
 
-        const saved = await saveEqualSplitReceipt(event, receipt)
+        const saved = await saveEqualSplitReceipt(event, {
+          ...receipt,
+          photoUrl: photoPath,
+        })
         return res.status(201).json(saved)
       } catch (error) {
         if (error.name === 'ValidationError') {
@@ -899,10 +916,23 @@ router.post('/:eventId/participants/:participantId/rename', (req, res) => {
   res.json({ ...participant, name })
 })
 
-router.post('/:eventId/receipts/photo', (req, res, next) => {
-  if (!eventDetails.some(item => item.id === req.params.eventId)) {
-    return res.status(404).json({ error: 'Event not found.' })
-  }
+// the path to store for a photo address the upload replied with, or null to
+// refuse it. Its host is ignored, so a receipt never keeps or trusts one; the
+// file must be one uploadPhoto stored for this event
+function eventPhotoPath(event, photoUrl) {
+  const url =
+    typeof photoUrl === 'string' && URL.canParse(photoUrl)
+      ? new URL(photoUrl)
+      : null
+  // anything the parser would change, like .. or a query, was not the reply
+  if (!url || photoUrl !== url.origin + url.pathname) return null
+  const name = new RegExp(
+    `^/uploads/(${event.id}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp|gif))$`,
+  ).exec(url.pathname)?.[1]
+  return name && existsSync(path.join(uploadsDir, name)) ? url.pathname : null
+}
+
+function sendPhoto(req, res, next) {
   // called here and not as middleware, so a photo that is too large gets a JSON reply
   uploadPhoto(req, res, error => {
     if (error && !(error instanceof multer.MulterError)) return next(error)
@@ -914,6 +944,36 @@ router.post('/:eventId/receipts/photo', (req, res, next) => {
     const host = `${req.protocol}://${req.get('host')}`
     res.status(201).json({ photoUrl: `${host}/uploads/${req.file.filename}` })
   })
+}
+
+// a photo for a receipt in an event saved in MongoDB (#202). The same people
+// who may save a receipt there may upload its photo, and they are checked
+// before anything is written to disk. Mock ids skip to the next route below
+router.post(
+  '/:eventId/receipts/photo',
+  (req, res, next) =>
+    isDatabaseId(req.params.eventId) ? next() : next('route'),
+  requireAuth,
+  async (req, res, next) => {
+    const event = await Event.findOne({
+      _id: req.params.eventId,
+      organizer: req.user._id,
+    })
+    if (!event) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+    if (event.status === 'closed') {
+      return res.status(409).json({ error: 'This event is closed.' })
+    }
+    sendPhoto(req, res, next)
+  },
+)
+
+router.post('/:eventId/receipts/photo', (req, res, next) => {
+  if (!eventDetails.some(item => item.id === req.params.eventId)) {
+    return res.status(404).json({ error: 'Event not found.' })
+  }
+  sendPhoto(req, res, next)
 })
 
 router.get('/:eventId/participants/:participantId/return-link', (req, res) => {
