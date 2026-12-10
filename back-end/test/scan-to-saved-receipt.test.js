@@ -127,7 +127,8 @@ describe('Scan to saved receipt flow', () => {
     await expectSaved(saved.body.id, {
       merchant: 'Pingo Doce',
       totalCents: 3600,
-      photoUrl,
+      // the receipt keeps the photo's path on this server
+      photoUrl: new URL(photoUrl).pathname,
       shares: [
         { participantId: alex, amountCents: 1800, percent: null },
         { participantId: maya, amountCents: 1800, percent: null },
@@ -145,7 +146,7 @@ describe('Scan to saved receipt flow', () => {
     await expectSaved(saved.body.id, {
       merchant: 'Pingo Doce',
       totalCents: 3651,
-      photoUrl,
+      photoUrl: new URL(photoUrl).pathname,
       shares: [
         { participantId: alex, amountCents: 1826, percent: null },
         { participantId: maya, amountCents: 1825, percent: null },
@@ -166,7 +167,7 @@ describe('Scan to saved receipt flow', () => {
     await expectSaved(saved.body.id, {
       merchant: 'Time Out Market',
       totalCents: 2400,
-      photoUrl,
+      photoUrl: new URL(photoUrl).pathname,
       shares: [
         { participantId: alex, amountCents: 1200, percent: null },
         { participantId: maya, amountCents: 1200, percent: null },
