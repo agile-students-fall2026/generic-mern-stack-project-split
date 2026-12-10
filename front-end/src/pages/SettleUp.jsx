@@ -319,6 +319,7 @@ function SettleUpEvent({ eventId }) {
           fromId: target.fromId,
           toId: target.toId,
           plan: showFewest ? 'fewest' : 'all',
+          amountCents: target.amountCents,
         },
         // a saved event saves the payment, so the back end needs to know
         // who you are (#207)

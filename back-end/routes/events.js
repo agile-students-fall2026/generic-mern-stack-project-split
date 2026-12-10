@@ -446,15 +446,22 @@ router.post(
     }
 
     // the payment must be in the plan the person is looking at
-    const { fromId, toId, plan = 'all' } = req.body ?? {}
+    const { fromId, toId, plan = 'all', amountCents } = req.body ?? {}
     const settlement = await getEventSettlement(event)
     const transfer =
-      Object.hasOwn(settlement, plan) &&
+      (plan === 'all' || plan === 'fewest') &&
       settlement[plan].find(
         item => item.fromId === fromId && item.toId === toId,
       )
     if (!transfer) {
       return res.status(404).json({ error: 'Payment not found.' })
+    }
+    // a receipt added while the person was deciding changes what they owe,
+    // and they are saying they paid the amount they saw
+    if (amountCents !== undefined && amountCents !== transfer.amountCents) {
+      return res.status(409).json({
+        error: 'This payment changed. Reload to see the new amount.',
+      })
     }
 
     // only the person the money comes from can say they paid
