@@ -1,6 +1,8 @@
 import { useContext, useEffect, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
 
+import GuestSettlement from './GuestSettlement.jsx'
+
 import JoinedEventsContext from '../JoinedEventsContext.js'
 import Layout from '../components/Layout.jsx'
 
@@ -20,12 +22,12 @@ function ReturnLink() {
           '/api/return-links/' + encodeURIComponent(returnToken),
         )
 
+        const link = response.data
+
         if (isDatabaseId(link.eventId)) {
           if (!ignore) setResult({ ...link, returnToken, savedGuest: true })
           return
         }
-
-        const link = response.data
 
         const eventResponse = await backend.get(
           '/api/events/' + encodeURIComponent(link.eventId),
@@ -95,6 +97,11 @@ function ReturnLink() {
         <h1 className="text-heading font-bold">{result.eventName}</h1>
         <p>Welcome back, {result.participantName}.</p>
         <p>Bookmark this page to return as the same guest. Keep it private.</p>
+        <GuestSettlement
+          key={returnToken}
+          eventId={result.eventId}
+          returnToken={returnToken}
+        />
       </Layout>
     )
   }

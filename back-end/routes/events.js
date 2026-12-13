@@ -992,4 +992,100 @@ router.get('/:eventId/participants/:participantId/return-link', (req, res) => {
   res.status(404).json({ error: 'Return link not found.' })
 })
 
+function findSettlementGuest(event, token) {
+  if (!event || !token) return null
+
+  for (const person of event.participants) {
+    if (person.user || person.role !== 'member') continue
+    if (person.returnToken === token) return person
+    if (person.returnTokenAliases.includes(token)) return person
+  }
+
+  return null
+}
+
+router.get('/:eventId/guest-settlement', async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+
+  if (!isDatabaseId(req.params.eventId)) {
+    return res.status(404).json({ error: 'Event not found.' })
+  }
+
+  const event = await Event.findById(req.params.eventId)
+  const guest = findSettlementGuest(event, req.get('X-Guest-Return-Token'))
+  if (!guest) {
+    return res.status(404).json({ error: 'Event not found.' })
+  }
+
+  const settlement = await getEventSettlement(event)
+  const payments = []
+
+  for (const transfer of settlement.all) {
+    if (transfer.fromId === guest.id) {
+      const recipient = event.participants.id(transfer.toId)
+      payments.push({
+        toId: transfer.toId,
+        recipientName: recipient.name,
+        amountCents: transfer.amountCents,
+        status: transfer.status,
+      })
+    }
+  }
+
+  return res.json({ closed: event.status === 'closed', payments })
+})
+
+router.post(
+  '/:eventId/guest-settlement/mark-paid',
+  serializeEventWrite(async (req, res) => {
+    res.set('Cache-Control', 'no-store')
+
+    if (!isDatabaseId(req.params.eventId)) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+
+    const event = await Event.findById(req.params.eventId)
+    const guest = findSettlementGuest(event, req.get('X-Guest-Return-Token'))
+    if (!guest) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+    if (event.status === 'closed') {
+      return res.status(409).json({ error: 'This event is closed.' })
+    }
+
+    const { toId, amountCents } = req.body || {}
+    const settlement = await getEventSettlement(event)
+
+    for (const transfer of settlement.all) {
+      if (transfer.fromId !== guest.id || transfer.toId !== toId) continue
+
+      if (amountCents !== transfer.amountCents) {
+        return res
+          .status(409)
+          .json({ error: 'This amount changed. Reload and try again.' })
+      }
+      if (transfer.status !== 'unpaid') {
+        return res
+          .status(409)
+          .json({ error: 'This payment is already marked paid.' })
+      }
+
+      await SettlementPayment.findOneAndUpdate(
+        {
+          eventId: event._id,
+          payerId: guest.id,
+          recipientId: toId,
+          amountCents: transfer.amountCents,
+        },
+        { $set: { status: 'pending' } },
+        { upsert: true },
+      )
+
+      return res.json({ status: 'pending' })
+    }
+
+    return res.status(404).json({ error: 'Payment not found.' })
+  }),
+)
+
 export default router
