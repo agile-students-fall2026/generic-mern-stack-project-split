@@ -23,13 +23,14 @@ See [UX-DESIGN.md](UX-DESIGN.md) for our wireframes and prototypes.
 - [Tony Teng](https://github.com/Ljker233)
 
 ### Scrum roles
-
+ 
 | Sprint | Scrum Master | Product Owner |
 | ------ | ------------ | ------------- |
 | 0      | Ryan Han     | Chenxin Yan   |
-| 1      | Eric         | Ryan Han      |
-| 2      | Tony Teng    |               |
-| 3      | Ryan Han     |               |
+| 1      | Eric Kim     | Ryan Han      |
+| 2      | Tony Teng    | Eric Kim      |
+| 3      | Ryan Han     | Tony Teng     |
+| 4      | Eric Kim     | Chenxin Yan   |
 
 ## Project Background
 
