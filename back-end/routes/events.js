@@ -522,8 +522,28 @@ router.post('/:eventId/payments/mark-paid', (req, res) => {
   res.json({ ...transfer, status: 'pending' })
 })
 
-// the receiver confirms the money arrived (#137): a pending payment becomes
-// confirmed. Like mark paid, it replies with the new state and saves nothing
+// Both account and guest routes verify the recipient before saving.
+async function confirmPendingPayment(event, transfer, res) {
+  // Match the pending state in the write so only one confirmation can succeed.
+  const payment = await SettlementPayment.findOneAndUpdate(
+    {
+      eventId: event._id,
+      payerId: transfer.fromId,
+      recipientId: transfer.toId,
+      amountCents: transfer.amountCents,
+      status: 'pending',
+    },
+    { $set: { status: 'confirmed' } },
+    { returnDocument: 'after' },
+  )
+  if (!payment) {
+    return res
+      .status(409)
+      .json({ error: 'Only a payment marked as paid can be confirmed.' })
+  }
+  res.json({ ...transfer, status: payment.status })
+}
+
 // the person receiving a payment in an event saved in MongoDB confirms that
 // the money arrived, and the confirmation is saved (#208). Mock ids skip to
 // the next route below. Every check runs before anything is saved, so a
@@ -562,26 +582,7 @@ router.post(
       })
     }
 
-    // pending to confirmed is the only change allowed. The status is part of
-    // the search, so an unpaid or already confirmed payment is never changed,
-    // even if two confirmations arrive at once
-    const payment = await SettlementPayment.findOneAndUpdate(
-      {
-        eventId: event._id,
-        payerId: transfer.fromId,
-        recipientId: transfer.toId,
-        amountCents: transfer.amountCents,
-        status: 'pending',
-      },
-      { $set: { status: 'confirmed' } },
-      { new: true },
-    )
-    if (!payment) {
-      return res
-        .status(409)
-        .json({ error: 'Only a payment marked as paid can be confirmed.' })
-    }
-    res.json({ ...transfer, status: payment.status })
+    return confirmPendingPayment(event, transfer, res)
   }),
 )
 
@@ -1019,6 +1020,7 @@ router.get('/:eventId/guest-settlement', async (req, res) => {
 
   const settlement = await getEventSettlement(event)
   const payments = []
+  const incoming = []
 
   for (const transfer of settlement.all) {
     if (transfer.fromId === guest.id) {
@@ -1029,11 +1031,53 @@ router.get('/:eventId/guest-settlement', async (req, res) => {
         amountCents: transfer.amountCents,
         status: transfer.status,
       })
+    } else if (transfer.toId === guest.id) {
+      const payer = event.participants.id(transfer.fromId)
+      incoming.push({
+        fromId: transfer.fromId,
+        payerName: payer.name,
+        amountCents: transfer.amountCents,
+        status: transfer.status,
+      })
     }
   }
 
-  return res.json({ closed: event.status === 'closed', payments })
+  return res.json({ closed: event.status === 'closed', payments, incoming })
 })
+
+router.post(
+  '/:eventId/guest-settlement/confirm',
+  serializeEventWrite(async (req, res) => {
+    res.set('Cache-Control', 'no-store')
+    if (!isDatabaseId(req.params.eventId)) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+
+    const event = await Event.findById(req.params.eventId)
+    const guest = findSettlementGuest(event, req.get('X-Guest-Return-Token'))
+    if (!guest) {
+      return res.status(404).json({ error: 'Event not found.' })
+    }
+    if (event.status === 'closed') {
+      return res.status(409).json({ error: 'This event is closed.' })
+    }
+
+    const { fromId, amountCents } = req.body ?? {}
+    const settlement = await getEventSettlement(event)
+    const transfer = settlement.all.find(
+      item => item.fromId === fromId && item.toId === guest.id,
+    )
+    if (!transfer) {
+      return res.status(404).json({ error: 'Payment not found.' })
+    }
+    if (amountCents !== transfer.amountCents) {
+      return res
+        .status(409)
+        .json({ error: 'This amount changed. Reload and try again.' })
+    }
+    return confirmPendingPayment(event, transfer, res)
+  }),
+)
 
 router.post(
   '/:eventId/guest-settlement/mark-paid',
