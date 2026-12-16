@@ -274,6 +274,10 @@ import events from './mock/events.json' with { type: 'json' }
 
 Every import of a file shares one object, so a route must never change it. Copy it with `structuredClone` first.
 
+## Continuous integration
+
+[Split CI](https://github.com/agile-students-fall2026/generic-mern-stack-project-split/actions/workflows/ci.yml) runs lint, builds the frontend, runs backend tests on every push and pull request.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for our team's collaboration process and contribution guidelines.
