@@ -1,0 +1,35 @@
+name: Split CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Build frontend
+        working-directory: front-end
+        run: |
+          npm install
+          npm run lint
+          npm run build
+
+      - name: Start test MongoDB
+        run: docker compose up -d --wait
+
+      - name: Run backend tests
+        working-directory: back-end
+        run: |
+          npm install
+          npm run lint
+          npm test
