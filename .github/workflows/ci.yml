@@ -21,6 +21,7 @@ jobs:
         working-directory: front-end
         run: |
           npm install
+          npm run lint
           npm run build
 
       - name: Start test MongoDB
@@ -30,4 +31,5 @@ jobs:
         working-directory: back-end
         run: |
           npm install
+          npm run lint
           npm test
