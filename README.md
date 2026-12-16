@@ -2,6 +2,10 @@
 
 Split is a web app for sharing expenses on trips and at group events between multiple users. We're building it so a group can keep receipts and figure out who owes whom with ease, making everybody even in no time!
 
+## Live app
+
+[Open Split](http://162.243.4.166/)
+
 ## Product Vision
 
 We want to make shared expenses easier to manage.
